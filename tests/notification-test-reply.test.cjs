@@ -59,7 +59,7 @@ function scenario({ eligible = true, prepare, stage, submit, micError, viewport 
     requestRender() {},
     startReplyDictation(notify) {
       if (micError) return micError;
-      takes.push((kind, text = '') => notify({ kind, text }));
+      takes.push((kind, text = '', input) => notify({ kind, text, input }));
       return {
         finish() { events.push(['finish']); notify({ kind: 'finishing' }); },
         cancel() { events.push(['stop']); },
@@ -80,6 +80,24 @@ function scenario({ eligible = true, prepare, stage, submit, micError, viewport 
 }
 
 const open = ['click'];
+
+test('a Bluetooth handoff updates the source and retains the same draft and controls', async () => {
+  const s = scenario();
+  await s.input(...open);
+  const notify = s.takes[0];
+  notify('listening', 'Moonshine', 'BT');
+  notify('partial', 'Here now');
+  assert.ok(s.paint().some(row => row.includes('Recording over BT')));
+  notify('switching');
+  assert.ok(s.paint().includes('Switching to G2...'));
+  notify('listening', 'Moonshine', 'G2');
+  assert.ok(s.paint().some(row => row.includes('Recording over G2')));
+  assert.ok(s.paint().includes('Here now'));
+  await s.input('click');
+  notify('final', 'Here now');
+  assert.deepEqual(s.paint().slice(-3), ['Cancel', 'Send', 'Re-record']);
+  assert.deepEqual(s.events.map(e => e[0]), ['prepare', 'finish', 'stage']);
+});
 
 
 test('tap to review waits for the final, shows the exact frozen draft and submits only the new ticket once', async () => {

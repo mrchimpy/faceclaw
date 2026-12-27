@@ -22,11 +22,19 @@ class VoiceCaptureSessionTest {
         var verified: Pair<Boolean, Float>? = null
         val stopped = mutableListOf<Int>()
         val stoppedLatch = Latch(1, testPlatform())
-        override fun onStatus(status: String?) { statuses.add(status) }
+        val g2Listening = Latch(1, testPlatform())
+        val g2Frame = Latch(1, testPlatform())
+        override fun onStatus(status: String?) {
+            statuses.add(status)
+            if (status == "Listening (cloud)..." || status == "Listening...") g2Listening.countDown()
+        }
         override fun onTranscript(text: String?, isFinal: Boolean) { transcripts.add(text to isFinal) }
         override fun onStopped(captureId: Int) { stopped.add(captureId); stoppedLatch.countDown() }
         override fun onPcm(pcm16le: ByteArray?) { pcmChunks.add(pcm16le!!) }
-        override fun onFrameMeta(angleDegrees: Int, ssr: Int) { frameMeta.add(angleDegrees to ssr) }
+        override fun onFrameMeta(angleDegrees: Int, ssr: Int) {
+            frameMeta.add(angleDegrees to ssr)
+            g2Frame.countDown()
+        }
         override fun onSpeechEnd() { speechEnds++ }
         override fun onSpeakerVerified(isWearer: Boolean, similarity: Float) { verified = isWearer to similarity }
         val replay = mutableListOf<Pair<String?, Long>>()
@@ -135,10 +143,9 @@ class VoiceCaptureSessionTest {
         session.setPreferBluetooth(true)
         session.start("cloud", 17)
         try {
-            val until = platform.elapsedRealtimeMs() + 3000
-            while (host.packetListener == null && platform.elapsedRealtimeMs() < until) sleepMs(5)
+            assertTrue(events.g2Listening.await(3000))
             host.packetListener!!.onAudioPacket(packet(18, 8, 7), "L", 1000)
-            while (events.pcmChunks.size < 3 && platform.elapsedRealtimeMs() < until) sleepMs(5)
+            assertTrue(events.g2Frame.await(3000))
         } finally {
             session.stop()
         }
@@ -154,6 +161,31 @@ class VoiceCaptureSessionTest {
     }
 
     @Test
+    fun onboardBluetoothHandoffFinalizesBothSourcesTogether() {
+        val platform = testPlatform()
+        val transcriber = FakeTranscriber { "combined" }
+        val host = FakeHost(platform, transcriber = transcriber, g2Ready = true)
+        host.headset = ScriptedMic(List(10) { 3000 })
+        val events = Events()
+        val session = session(host, platform, "voice-test-bt-onboard")
+        session.setListener(events)
+        session.setPreferBluetooth(true)
+        session.start("onboard", 23)
+        try {
+            assertTrue(events.g2Listening.await(3000))
+            host.packetListener!!.onAudioPacket(packet(27, 10, 7), "L", 1000)
+            assertTrue(events.g2Frame.await(3000))
+        } finally {
+            session.stop()
+        }
+        assertTrue(events.stoppedLatch.await(3000))
+        assertEquals(8000 + Lc3PacketFramer.SAMPLES_PER_PACKET, transcriber.calls.last())
+        assertEquals("combined", events.transcripts.single { it.second }.first)
+        assertTrue(transcriber.released)
+        assertEquals(listOf(23), events.stopped)
+    }
+
+    @Test
     fun forcingGlassesSkipsDiscoveryAndMissingHeadsetFallsBackWithoutPhone() {
         for (prefer in listOf(false, true)) {
             val platform = testPlatform()
@@ -165,8 +197,8 @@ class VoiceCaptureSessionTest {
             session.setPreferBluetooth(prefer)
             session.start("cloud", 5)
             try {
-                val until = platform.elapsedRealtimeMs() + 3000
-                while (!session.isCapturing() && platform.elapsedRealtimeMs() < until) sleepMs(5)
+                // isCapturing() includes pending setup. Wait for the verified live source.
+                assertTrue(events.g2Listening.await(3000))
                 assertTrue(session.isCapturing())
             } finally {
                 session.stop()

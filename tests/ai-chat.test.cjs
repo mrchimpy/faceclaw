@@ -164,11 +164,28 @@ function draftEnv({ prepare = async () => true, start = async () => {}, stop = (
   const draft = new VoiceDraft({ startVoiceCapture: async () => { starts++; await start(); }, stopVoiceCapture: () => { stops++; return stop(); } }, prepare, () => {}, (text) => sent.push(text));
   return { draft, sent, starts: () => starts, stops: () => stops, mic: () => mic,
     transcript(text, isFinal = false) { for (const cb of [...transcripts]) cb({ text, isFinal }); },
-    status(status) { for (const cb of [...statuses]) cb({ status }); },
+    status(status, input) { for (const cb of [...statuses]) cb({ status, input, listening: !!input }); },
     timeout() { for (const cb of [...timers.values()]) cb(); },
     subscriptions: () => transcripts.size + statuses.size,
   };
 }
+
+test('AI Chat waits for the current microphone and announces a handoff without sending', async () => {
+  const env = draftEnv({ initialStatus: 'Recording over G2...' });
+  await env.draft.start();
+  assert.doesNotMatch(env.draft.status, /G2|BT/);
+  env.status('Recording over BT...', 'BT');
+  assert.match(env.draft.status, /Recording over BT/);
+  env.transcript('before');
+  env.status('Switching to G2...');
+  assert.equal(env.draft.status, 'Switching to G2...');
+  env.status('Recording over G2...', 'G2');
+  assert.match(env.draft.status, /Recording over G2/);
+  assert.equal(env.draft.text, 'before');
+  assert.deepEqual(env.sent, []);
+  env.draft.cancel();
+  assert.equal(env.subscriptions(), 0);
+});
 
 test('hold displays partials, release waits for final and sends exactly once', async () => {
   const env = draftEnv();

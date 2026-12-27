@@ -71,6 +71,25 @@ test('a capture of the temples\' microphones arms them, and another microphone c
   assert.equal(controller.micArray, null);
 });
 
+test('continuous BT recordings record the verified source change, and arrays and raw taps reset BT', () => {
+  const h = harness();
+  const bridge = h.voiceControlBridge;
+  bridge.recordTo('transcribe-bt');
+  bridge.startContinuousCapture(h.options({ microphone: 'bluetooth' }));
+  const c = h.controllers[0];
+  c.listener.onStatus('Listening (BT)...');
+  h.pcm(c);
+  assert.equal(c.recording.info.source, 'bluetooth');
+  c.listener.onStatus('Switching to G2...');
+  c.listener.onStatus('Listening...');
+  assert.equal(c.events.at(-1).source, 'glasses');
+  bridge.retargetContinuousCapture(h.options({ microphone: 'bluetooth', micArray: { configure: CONFIGURE_2 } }));
+  bridge.stopContinuousCapture();
+  bridge.startRawCapture({ communicator: {}, owner: 'test' });
+  assert.deepEqual(c.calls.filter(([name]) => name === 'setPreferBluetooth').map(call => call[1]), [true, false, false]);
+  bridge.stopRawCapture('test');
+});
+
 test('a recording opens with the first audio, describes its capture, and follows the capture across restarts', () => {
   const h = harness();
   const bridge = h.voiceControlBridge;

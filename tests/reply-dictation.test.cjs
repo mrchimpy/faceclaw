@@ -71,6 +71,29 @@ for (const [provider, id, name] of [['onboard','moonshine','Moonshine'], ['onboa
   });
 }
 
+test('a BT handoff reports each input once without resetting the review deadline', async () => {
+  const s = setup({ delayed: true });
+  const events = [];
+  s.dictation.start({ communicator: 'G2', provider: 'onboard', microphone: 'bluetooth' }, e => events.push(e));
+  const b = s.bridges[0];
+  assert.equal(b.options.microphone, 'bluetooth');
+  const bt = { status: 'Recording over BT...', listening: true, input: 'BT' };
+  b.status(bt);
+  const deadline = s.timers.get(90_000);
+  b.status(bt);
+  b.status({ status: 'Switching to G2...', listening: false });
+  b.status({ status: 'Recording over G2...', listening: true, input: 'G2' });
+  assert.equal(s.timers.get(90_000), deadline);
+  assert.deepEqual(events.map(e => e.input ?? e.kind), ['BT', 'switching', 'G2']);
+  deadline();
+  b.transcript({ text: 'both parts', isFinal: true });
+  b.complete();
+  await b.done;
+  assert.equal(b.stops, 1);
+  assert.deepEqual(events.slice(-2).map(e => e.kind), ['finishing', 'final']);
+  assert.equal(events.at(-1).text, 'both parts');
+});
+
 test('no remote provider or missing ASR model can acquire the microphone', () => {
   const s = setup({ ready: false });
   for (const provider of ['elevenlabs', 'whisper', 'whisper-server', 'soniox']) {

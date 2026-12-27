@@ -162,7 +162,8 @@ function androidBridge(modules = {}) {
   const controller = {
     starts: 0,
     setListener(listener) { this.listener = listener; },
-    setCommunicator() {}, setUsePhoneMic() {}, setEndpointing() {},
+    setCommunicator() {}, setUsePhoneMic(value) { this.phone = value; }, setEndpointing() {},
+    setPreferBluetooth(value) { this.preferBluetooth = value; },
     setNoiseSuppression() {}, setBeamFilter() {}, clearSpeakerVerification() {}, setOnboardModelKind() {},
     setMicArray() {}, setReplay() {}, setRecordingEnabled(enabled) { this.recordingEnabled = enabled; },
     noteRecordingEvent(json) { (this.recordingEvents ??= []).push(JSON.parse(json)); },
@@ -181,6 +182,41 @@ function androidBridge(modules = {}) {
   } } } });
   return { bridge: new FaceclawVoiceControlBridge(), controller };
 }
+
+test('verified native input drives the HUD, with no phone switch during BT loss', () => {
+  const { bridge, controller } = androidBridge();
+  const capture = { provider: 'onboard', communicator: 'G2', microphone: 'bluetooth' };
+  const states = [];
+  bridge.onStatus(state => states.push(state));
+  bridge.startContinuousCapture(capture);
+  assert.equal(controller.preferBluetooth, true);
+  assert.equal(states.at(-1).input, undefined);
+  controller.listener.onStatus('Listening (BT)...');
+  assert.equal(states.at(-1).status, 'Recording over BT...');
+  assert.equal(states.at(-1).listening, true);
+  bridge.startPushToTalk(capture);
+  assert.equal(controller.starts, 1);
+  controller.listener.onStatus('Switching to G2...');
+  assert.equal(states.at(-1).input, undefined);
+  controller.listener.onStatus('Listening...');
+  assert.equal(states.at(-1).status, 'Recording over G2...');
+  assert.equal(controller.phone, false);
+  assert.equal(controller.starts, 1);
+  bridge.stopPushToTalk();
+  bridge.retargetContinuousCapture({ ...capture, microphone: 'g2' });
+  assert.equal(controller.starts, 2);
+  assert.equal(controller.preferBluetooth, false);
+  bridge.stopContinuousCapture();
+});
+
+test('preview and replay never enable BT discovery', () => {
+  for (const option of [{ usePhoneMic: true }, { replay: { path: 'test.mka' } }, { communicator: null }]) {
+    const { bridge, controller } = androidBridge();
+    bridge.startPushToTalk({ provider: 'onboard', communicator: 'G2', microphone: 'bluetooth', ...option });
+    assert.equal(controller.preferBluetooth, false);
+    assert.equal(controller.phone, !!option.usePhoneMic);
+  }
+});
 
 test('native completion is capture-specific, follows the final, and does not wait for shared capture', async () => {
   const { bridge, controller } = androidBridge();

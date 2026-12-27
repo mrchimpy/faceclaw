@@ -4,7 +4,8 @@ const { loader } = require('./helpers/load-typescript.cjs');
 
 const NO_LEVELS = { headset: null, headsetCharging: null, case: null, caseCharging: null, ring: null, ringCharging: null };
 
-function fixture() {
+function fixture(isAndroid = true, glasses = 'g2') {
+  let mic = 'bluetooth';
   let brightness = '40', mode = 'small', style = 'watch', picked, levels = { ...NO_LEVELS };
   const changes = [], writes = [], back = [];
   const settingListeners = new Set(), batteryListeners = new Set(), watchListeners = new Set();
@@ -15,6 +16,11 @@ function fixture() {
     notifyPropertyChange(name, value) { changes.push([name, value]); }
   }
   const settings = {
+    glassesTypeSetting: { get: () => glasses },
+    voiceMicrophoneSetting: {
+      label: 'Microphone', values: ['bluetooth', 'g2'], get: () => mic, set: value => { mic = value; },
+      displayValue: (value = mic) => value === 'bluetooth' ? 'Prefer Bluetooth' : 'G2 only',
+    },
     brightnessSetting: { get: () => brightness, set: value => { brightness = value; writes.push(value); } },
     displayLayoutSetting: { get: () => mode, set: value => { mode = value; }, values: ['small', 'large', 'huge'],
       isDisabled: value => value === 'huge', displayValue(value = mode) { return value[0].toUpperCase() + value.slice(1); } },
@@ -23,7 +29,7 @@ function fixture() {
     onAnySettingChanged: subscribe(settingListeners),
   };
   // glasses-display-state and glasses-presence are pure, so the real ones load.
-  const load = loader({}, {
+  const load = loader({ global: { isAndroid } }, {
     '@nativescript/core': { Observable, Dialogs: { action: async () => picked }, Frame: { topmost: () => ({ goBack: () => back.push(true) }) } },
     '../ui/dashboard-settings': settings,
     '../ui/shell/shell': { shell: { getBatteryLevels: () => levels, onBatteryLevelsChanged: subscribe(batteryListeners) } },
@@ -36,9 +42,23 @@ function fixture() {
     setWatch: next => { Object.assign(watch, next); for (const fn of watchListeners) fn(); },
     brightness: () => brightness, mode: () => mode, style: () => style, pick: value => { picked = value; },
     setLevels: next => { levels = { ...NO_LEVELS, ...next }; for (const fn of batteryListeners) fn(); },
-    changeElsewhere: fn => { fn({ setBrightness: value => { brightness = value; }, setStyle: value => { style = value; } });
+    changeElsewhere: fn => { fn({ setMic: settings.voiceMicrophoneSetting.set, setBrightness: value => { brightness = value; }, setStyle: value => { style = value; } });
       for (const listener of settingListeners) listener(); } };
 }
+
+test('Android G2 microphone picker honors cancel and follows the glasses preference', async () => {
+  const h = fixture();
+  h.model.attach();
+  assert.equal(h.model.microphoneVisibility, 'visible');
+  assert.equal(h.model.microphoneLabel, 'Prefer Bluetooth ▾');
+  h.pick('G2 only'); await h.model.onMicrophoneTap();
+  h.pick('Cancel'); await h.model.onMicrophoneTap();
+  assert.equal(h.model.microphoneLabel, 'G2 only ▾');
+  h.changeElsewhere(remote => remote.setMic('bluetooth'));
+  assert.equal(Object.fromEntries(h.changes).microphoneLabel, 'Prefer Bluetooth ▾');
+  assert.equal(fixture(false).model.microphoneVisibility, 'collapsed');
+  assert.equal(fixture(true, 'g1').model.microphoneVisibility, 'collapsed');
+});
 
 test('brightness controls snap manual levels and restore the manual value after Auto', () => {
   const h = fixture();

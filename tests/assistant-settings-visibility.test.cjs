@@ -37,6 +37,7 @@ function settingsEnv(initialUrl = '', initialModel = 'openai-compatible', glasse
     assistantBridgePortSetting: { ...dummySetting, id: 'assistant-bridge-port', label: 'Bridge port' },
     assistantBridgeTokenSetting: { ...dummySetting, id: 'assistant-bridge-token', label: 'Bridge token' },
     assistantAllowProactiveSetting: { ...dummySetting, id: 'assistant-allow-proactive', label: 'Allow proactive agent actions' },
+    voiceMicrophoneSetting: { ...dummySetting, id: 'voice-microphone', label: 'Microphone' },
     voiceProviderSetting: { ...dummySetting, id: 'voice-provider', label: 'Transcription Provider', get: () => voiceProvider },
     whisperServerUrlSetting: { ...dummySetting, id: 'whisper-server-url', label: 'Whisper server URL' },
     whisperServerModelSetting: { ...dummySetting, id: 'whisper-server-model', label: 'Whisper server model' },
@@ -189,6 +190,13 @@ test('the Keyboard section, with its pairing row, follows the glasses type while
   assert.equal(keyboard.hidden(), false);
   // Nothing else is conditional this way.
   assert.equal(sections.filter(section => section.hidden).length, 1);
+});
+
+test('Voice settings show a microphone selector just before the provider for Android G2 only', () => {
+  for (const [ios, model] of [[false, 'g2'], [true, 'g2'], [false, 'g1']]) {
+    const labels = settingsEnv('', 'auto', model, { ios }).voice.items.map(item => item.label);
+    assert.equal(labels.indexOf('Microphone'), !ios && model === 'g2' ? labels.indexOf('Transcription Provider') - 1 : -1);
+  }
 });
 
 test('Whisper server rows appear only while Whisper server is the selected transcription provider', () => {
