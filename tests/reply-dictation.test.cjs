@@ -38,7 +38,7 @@ function setup({ ready = true, held = false, broken = false, delayed = false } =
     provider, communicator: 'G2', openAiApiKey: 'sentinel', sonioxApiKey: 'sentinel',
     elevenLabsApiKey: 'sentinel', whisperServerUrl: 'sentinel', captureInfo: 'sentinel',
     replay: { path: 'sentinel' }, endpointing: true,
-  }, e => events.push([e.kind, e.text]));
+  }, e => events.push(e.kind === 'finishing' ? [e.kind] : [e.kind, e.text]));
   return { start, dictation, timers, bridges, models, events, voiceActivity };
 }
 
@@ -61,7 +61,7 @@ for (const [provider, id, name] of [['onboard','moonshine','Moonshine'], ['onboa
     b.transcript({ text: 'late partial', isFinal: false });
     b.transcript({ text: '  final text ', isFinal: true });
     assert.equal(b.stops, 1);
-    assert.deepEqual(s.events, [['listening', name], ['partial', 'partial']]);
+    assert.deepEqual(s.events, [['listening', name], ['partial', 'partial'], ['finishing']]);
     b.complete();
     await b.done;
     assert.deepEqual(s.events.at(-1), ['final', 'final text']);
@@ -122,17 +122,17 @@ test('a partial, silence, verification rejection or native failure yields no dra
     b.transcript({ text: status ? 'rejected final' : '    ', isFinal: true });
     b.complete();
     await b.done;
-    assert.deepEqual(s.events.map(e => e[0]), ['listening', 'partial', 'error']);
+    assert.deepEqual(s.events.map(e => e[0]), ['listening', 'partial', 'finishing', 'error']);
   }
 });
 
-test('capture expiry and a hung decoder release audio and cannot finalize a later take', async () => {
+test('a hung decoder after tap or automatic finish releases audio and cannot finalize a later take', async () => {
   for (const finish of [false, true]) {
     const s = setup();
     const mic = s.start();
     const b = s.bridges[0];
     if (finish) mic.finish();
-    else s.timers.get(60_000)();
+    else s.timers.get(90_000)();
     s.timers.get(12_000)();
     assert.equal(b.stops, 1);
     assert.ok(!s.voiceActivity.isActive() && !s.dictation.busy);
@@ -140,21 +140,21 @@ test('capture expiry and a hung decoder release audio and cannot finalize a late
     b.transcript({ text: 'late', isFinal: true });
     b.complete();
     await b.done;
-    assert.deepEqual(s.events.map(e => e[0]), ['listening', 'error', 'listening']);
+    assert.deepEqual(s.events.map(e => e[0]), ['listening', 'finishing', 'error', 'listening']);
     assert.ok(s.dictation.busy);
   }
 });
 
-test('start delay does not eat into a minute of recording and repeated listening cannot extend it', async () => {
+test('start delay does not eat into 90 seconds and repeated listening cannot extend it', async () => {
   const s = setup({ delayed: true });
   const mic = s.start();
   const b = s.bridges[0];
   assert.deepEqual([...s.timers.keys()], [45_000]);
   b.status({ status: 'Listening...', listening: true });
-  assert.deepEqual([...s.timers.keys()], [60_000]);
-  const deadline = s.timers.get(60_000);
+  assert.deepEqual([...s.timers.keys()], [90_000]);
+  const deadline = s.timers.get(90_000);
   b.status({ status: 'Listening...', listening: true });
-  assert.equal(s.timers.get(60_000), deadline);
+  assert.equal(s.timers.get(90_000), deadline);
   assert.equal(s.events.length, 1);
   mic.finish();
   assert.deepEqual([...s.timers.keys()], [12_000]);
@@ -162,21 +162,63 @@ test('start delay does not eat into a minute of recording and repeated listening
   b.transcript({ text: 'just in time', isFinal: true });
   b.complete();
   await b.done;
-  assert.deepEqual(s.events, [['listening', 'Moonshine'], ['final', 'just in time']]);
+  assert.equal(b.stops, 1);
+  assert.deepEqual(s.events, [['listening', 'Moonshine'], ['finishing'], ['final', 'just in time']]);
   assert.equal(s.timers.size, 0);
 });
 
-test('a take reaching one minute stops without queuing a send or a review', async () => {
+test('at 90 seconds both local models stop once and preserve only the final transcript after teardown', async () => {
+  for (const provider of ['onboard', 'onboard-whisper']) {
+    const s = setup();
+    const mic = s.start(provider);
+    const b = s.bridges[0];
+    if (provider === 'onboard') b.transcript({ text: 'preview', isFinal: false });
+    const deadline = s.timers.get(90_000);
+    deadline();
+    mic.finish(); // A finishing tap arrived just after the timer.
+    deadline();
+    assert.equal(b.stops, 1);
+    assert.deepEqual([...s.timers.keys()], [12_000]);
+    assert.equal(s.events.filter(e => e[0] === 'finishing').length, 1);
+    b.transcript({ text: '  complete draft  ', isFinal: true });
+    assert.deepEqual(s.events.at(-1), ['finishing']);
+    b.complete();
+    await b.done;
+    assert.deepEqual(s.events.at(-1), ['final', 'complete draft']);
+    assert.equal(s.timers.size, 0);
+    assert.ok(!s.voiceActivity.isActive() && !s.dictation.busy);
+  }
+});
+
+test('automatic finish never promotes a partial when there is no final text', async () => {
   const s = setup();
   s.start();
   const b = s.bridges[0];
   b.transcript({ text: 'first words', isFinal: false });
-  s.timers.get(60_000)();
-  b.transcript({ text: 'unapproved', isFinal: true });
+  s.timers.get(90_000)();
   b.complete();
   await b.done;
   assert.equal(b.stops, 1);
-  assert.deepEqual(s.events.at(-1), ['error', 'Recording expired']);
+  assert.deepEqual(s.events.at(-1), ['error', 'No speech detected']);
   assert.equal(s.dictation.busy, false);
   assert.equal(s.timers.size, 0);
+});
+
+test('cancel before the deadline or during automatic transcription suppresses queued callbacks', async () => {
+  for (const before of [true, false]) {
+    const s = setup();
+    const mic = s.start();
+    const b = s.bridges[0];
+    const deadline = s.timers.get(90_000);
+    if (before) mic.cancel();
+    deadline();
+    b.transcript({ text: 'never use', isFinal: true });
+    if (!before) mic.cancel();
+    b.complete();
+    await b.done;
+    assert.equal(b.stops, 1);
+    assert.deepEqual(s.events.map(e => e[0]), before ? ['listening'] : ['listening', 'finishing']);
+    assert.equal(s.timers.size, 0);
+    assert.equal(s.voiceActivity.isActive(), false);
+  }
 });

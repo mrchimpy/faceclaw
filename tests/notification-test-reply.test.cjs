@@ -60,7 +60,10 @@ function scenario({ eligible = true, prepare, stage, submit, micError, viewport 
     startReplyDictation(notify) {
       if (micError) return micError;
       takes.push((kind, text = '') => notify({ kind, text }));
-      return { finish() { events.push(['finish']); }, cancel() { events.push(['stop']); } };
+      return {
+        finish() { events.push(['finish']); notify({ kind: 'finishing' }); },
+        cancel() { events.push(['stop']); },
+      };
     },
   }, stack: { getBaseSize: () => viewport, isFocused: () => true, pop: () => events.push(['close']) } };
   const layer = new SingleNotificationLayer('fixture', { origin });
@@ -104,6 +107,41 @@ test('tap to review waits for the final, shows the exact frozen draft and submit
   assert.equal(s.layer.replyInProgress(), false);
   assert.deepEqual(s.events.slice(3), [['submit', 'review-1'], ['close']]);
   assert.equal(s.timers.size, 0);
+});
+
+test('automatic finish opens the normal review with Cancel selected and no implicit submit', async () => {
+  for (const origin of ['notifications-list', 'new-notification-modal', 'notification-tray']) {
+    const s = scenario({ origin });
+    await s.input(...open);
+    const notify = s.takes[0];
+    notify('listening', 'Moonshine');
+    notify('partial', 'preview');
+    notify('finishing');
+    assert.ok(s.paint().includes('Transcribing...'));
+    await s.input(...send); // Ignore input that races finalization.
+    notify('final', text);
+    await s.input(...send); // The draft must have been painted before acting.
+    assert.deepEqual(s.paint(), ['Inbox', 'Chat A', text, 'Cancel', 'Send', 'Re-record']);
+    assert.deepEqual(s.events.map(e => e[0]), ['prepare', 'stage']);
+    assert.equal(s.timers.size, 0);
+    await s.input('click');
+    assert.deepEqual(s.events.at(-1), ['cancel', 'review-1']);
+  }
+});
+
+test('double-tap or dismissal during automatic transcription prevents a late draft', async () => {
+  for (const removed of [false, true]) {
+    const s = scenario();
+    await s.input(...open);
+    const notify = s.takes[0];
+    notify('listening', 'Whisper');
+    notify('finishing');
+    if (removed) { s.state.gone = true; s.paint(); }
+    else await s.input('double-click');
+    notify('final', text);
+    assert.equal(s.layer.replyInProgress(), false);
+    assert.ok(!s.events.some(e => e[0] === 'stage' || e[0] === 'submit'));
+  }
 });
 
 test('double-tap stops capture, drops late callbacks and a canceled review cannot send', async () => {
