@@ -2,12 +2,12 @@ import { isAsrModelReady } from "./asr-model";
 import { FaceclawVoiceControlBridge, voiceControlBridge, type PushToTalkOptions } from "./voice-control";
 import { voiceActivity } from "../ui/shell/voice-activity";
 
-export type ReplyEvent = { kind: "listening" | "partial" | "final" | "error"; text: string };
+export type ReplyEvent = { kind: "listening" | "partial" | "final" | "error"; text: string } | { kind: "finishing" };
 export type ReplyMic = { finish(): void; cancel(): void };
 type Notify = (event: ReplyEvent) => void;
 const MIC_OWNER = "notification-reply";
 const START_TIMEOUT_MS = 45_000;
-const MAX_TAKE_MS = 60_000;
+const MAX_TAKE_MS = 90_000;
 const STOP_TIMEOUT_MS = 12_000;
 
 /**
@@ -45,15 +45,10 @@ export class ReplyDictation {
     const offStatus = bridge.onStatus(({ status, listening }) => {
       if (canceled) return;
       if (listening && !stopping && !started) {
-        // One full minute of live input. Loading the local model and decoding
-        // the final transcript each have their own, separate timeout.
+        // Count live input only. Loading and final decoding have separate limits.
         started = true;
         clearTimeout(timer);
-        timer = setTimeout(() => {
-          if (stopping) return;
-          cancel();
-          notify({ kind: "error", text: "Recording expired" });
-        }, MAX_TAKE_MS);
+        timer = setTimeout(() => finish(), MAX_TAKE_MS);
         notify({ kind: "listening", text: model });
       } else if (status.startsWith("Ignored")) failure = "Voice did not match";
       else if (/failed|could not|needs an active|not downloaded/i.test(status)) failure = "Voice input unavailable";
@@ -81,6 +76,13 @@ export class ReplyDictation {
         failure = "Microphone stop failed";
         bridge.stop();
       }
+    };
+    // A tap and the recording limit can race. Only the first one requests
+    // final transcription. Cancellation can still suppress the pending result.
+    const finish = () => {
+      if (!started || stopping || canceled || this.interrupt !== interrupt) return;
+      stop();
+      notify({ kind: "finishing" });
     };
     const cancel = () => {
       canceled = true;
@@ -122,6 +124,6 @@ export class ReplyDictation {
         notify({ kind: "final", text: finalText });
       }
     });
-    return { finish: stop, cancel };
+    return { finish, cancel };
   }
 }

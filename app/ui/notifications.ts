@@ -344,7 +344,6 @@ export class SingleNotificationLayer implements Layer {
       if (event.type === "double-click") {
         this.cancelReply();
       } else if (draft.phase === "listening" && event.type === "click") {
-        draft.phase = "finishing";
         draft.mic?.finish();
       } else if (draft.phase === "review" && draft.painted) {
         if (event.type === "scroll-up" || event.type === "scroll-down") {
@@ -455,6 +454,8 @@ export class SingleNotificationLayer implements Layer {
         draft.model = event.text;
       } else if (event.kind === "partial" && draft.phase === "listening") {
         draft.text = event.text;
+      } else if (event.kind === "finishing" && draft.phase === "listening") {
+        draft.phase = "finishing";
       } else if (event.kind === "final" && draft.phase === "finishing") {
         draft.mic = undefined;
         const review = event.text.trim() ? stageVoiceReply(draft.ticket, event.text) : "No speech detected";

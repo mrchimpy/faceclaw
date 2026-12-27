@@ -19,9 +19,9 @@ import java.util.UUID
 internal object NotificationReply {
     private const val MAX_LENGTH = 2000
     private val handler = Handler(Looper.getMainLooper())
-    // Abandoned capture cleanup only. Allow model startup (45 s), a full
-    // minute of audio and decoder shutdown (12 s). Reviews have no deadline.
-    private const val CAPTURE_MS = 120_000L
+    // Abandoned capture cleanup only. Allow startup (45 s), recording (90 s),
+    // final decoding (12 s) and scheduling margin. Reviews have no deadline.
+    private const val CAPTURE_MS = 165_000L
     private const val STALE = "Notification changed"
     private const val LOCKED = "Unlock phone first"
     private const val ALREADY = "Already attempted"
