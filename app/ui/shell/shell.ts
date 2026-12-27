@@ -971,6 +971,7 @@ class Shell {
         this.config.actions,
         {
           removed: () => {
+            content?.onRemoved();
             timeout.stop();
             this.appNotifications.delete(notificationKey);
             this.notificationModals.removed(popup, this.screenOn);

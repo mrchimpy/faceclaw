@@ -6,8 +6,11 @@ import { GrayImage, type UiFont } from "../graphics/image";
 import { LIST_ROW_TEXT_INSET, centeredTextY, lineStep, listRowHeight } from "./metrics";
 import {
   ALL_NOTIFICATIONS,
+  cancelTestReply,
   dismissNotification,
   invokeNotificationAction,
+  prepareTestReply,
+  submitTestReply,
   readActiveNotifications,
   readNotificationCustomView,
   readNotificationIconByKey,
@@ -18,7 +21,7 @@ import {
   type NotificationImageResult,
 } from "../native/notification-icons";
 import { setNotificationSourceEnabled } from "../native/notification-sources";
-import { NOTIFICATION_ICON_SIZE } from "../native/notification-types";
+import { NOTIFICATION_ICON_SIZE, type TestReplyReview } from "../native/notification-types";
 import { notificationEmptyMessage } from "../native/notification-access";
 import { noteStaleDataUsed, renderPassAllowsStaleData } from "../util/render-freshness";
 import { type InputEvent } from "./gestures";
@@ -240,6 +243,9 @@ export class SingleNotificationLayer implements Layer {
   /** The action column; its items are rebuilt from the live notification on every paint and input. */
   private readonly detailMenu = createNotificationActionMenu<DetailMenuItem>((item) => item.kind === "disable-source");
   private confirmation: { source: AndroidNotification; menu: Menu<ConfirmationItem> } | null = null;
+  private readonly replyMenu = createNotificationActionMenu<{ label: string }>();
+  private reply: (TestReplyReview & { app: string; title: string; painted: boolean }) | null = null;
+  private replyStatus = "";
   // The last paint, which a tray-hosted layer repeats once its notification
   // is gone, until the tray swaps in a neighbour's (see closeUnavailableNotification).
   private lastImage: GrayImage | null = null;
@@ -251,10 +257,17 @@ export class SingleNotificationLayer implements Layer {
 
   /** Whether the layer stays up once its notification is gone: the disable-source confirmation dismisses it first. */
   outlivesNotification(): boolean {
-    return this.confirmation !== null;
+    return this.confirmation !== null || !!this.replyStatus;
+  }
+
+  onRemoved(): void {
+    if (this.reply) cancelTestReply(this.reply.ticket);
+    this.reply = null;
+    this.replyStatus = "";
   }
 
   paint(ctx: LayerContext, paintBelow: PaintBelow): GrayImage {
+    if (this.reply || this.replyStatus) return this.paintReply(ctx);
     if (this.confirmation) return this.paintConfirmation(ctx);
     const font = getDefaultSmallFont();
     const viewport = ctx.stack.getBaseSize();
@@ -274,6 +287,26 @@ export class SingleNotificationLayer implements Layer {
   }
 
   async handleInput(event: InputEvent, ctx: LayerContext): Promise<void> {
+    if (this.replyStatus) {
+      if (event.type === "click" || event.type === "double-click") {
+        this.replyStatus = "";
+        this.close(ctx, !readActiveNotifications(ALL_NOTIFICATIONS).some((n) => n.key === this.notificationKey));
+      }
+      return;
+    }
+    if (this.reply) {
+      if (event.type === "double-click" || (event.type === "click" && this.replyMenu.selectedIndex !== 1)) {
+        this.onRemoved();
+        this.detailMenu.setItems(this.detailMenu.items, 0);
+      } else if (event.type === "click" && this.reply.painted) {
+        const ticket = this.reply.ticket;
+        this.reply = null;
+        this.replyStatus = submitTestReply(ticket);
+      } else if (event.type === "scroll-up" || event.type === "scroll-down") {
+        await this.replyMenu.handleInput(event);
+      }
+      return;
+    }
     if (this.confirmation) {
       const { menu } = this.confirmation;
       if (event.type === "double-click") this.close(ctx);
@@ -304,6 +337,16 @@ export class SingleNotificationLayer implements Layer {
     if (item.kind === "back") {
       this.close(ctx);
     } else if (item.kind === "action") {
+      if (item.action.testReply) {
+        const review = prepareTestReply(notification, item.action.index);
+        if (typeof review === "string") {
+          this.replyStatus = review;
+        } else {
+          this.reply = { ...review, app: notification.appName || notification.packageName, title: notification.title, painted: false };
+          this.replyMenu.setItems([{ label: "Cancel" }, { label: "Send test" }], 0);
+        }
+        return;
+      }
       invokeNotificationAction(this.notificationKey, item.action.index);
       if (!readActiveNotifications(ALL_NOTIFICATIONS).some((active) => active.key === this.notificationKey)) {
         this.closeUnavailableNotification(ctx);
@@ -333,6 +376,32 @@ export class SingleNotificationLayer implements Layer {
       };
       dismissNotification(this.notificationKey);
     }
+  }
+
+  private paintReply(ctx: LayerContext): GrayImage {
+    const viewport = ctx.stack.getBaseSize();
+    const image = new GrayImage(viewport.width, viewport.height, 0);
+    const font = getDefaultSmallFont();
+    const { contentX, contentWidth, top, bottom, menuBox } = notificationDetailLayout(viewport);
+    const review = this.reply;
+    if (review) {
+      const clean = (line: string) => truncateText(font, line.replace(/\s+/g, " ").trim(), contentWidth);
+      const lines = [clean(review.app), clean(review.title), ...wrapText(font, review.text, contentWidth)];
+      if (lines.length * lineStep(font) <= bottom - top) {
+        lines.forEach((line, i) => image.drawText(font, contentX, top + i * lineStep(font), line, i === 0 ? 170 : 245));
+        this.replyMenu.paint(image, menuBox, ctx.stack.isFocused());
+        review.painted = true;
+        return image;
+      }
+      // Never offer Send on a display too small to see the exact text.
+      this.onRemoved();
+      this.replyStatus = "Use a smaller font";
+    }
+    const width = viewport.width - viewport.padding.left - viewport.padding.right;
+    const lines = wrapText(font, this.replyStatus, width);
+    lines.forEach((line, i) => image.drawText(font, contentX, top + i * lineStep(font), line, 245));
+    image.drawText(font, contentX, top + lines.length * lineStep(font), "Tap to close", 170);
+    return image;
   }
 
   private paintConfirmation(ctx: LayerContext): GrayImage {
@@ -657,7 +726,7 @@ function buildDetailMenu(notification: AndroidNotification, origin: SingleNotifi
     { kind: "back", label: "Back" },
     ...notification.actions.map((action): DetailMenuItem => ({
       kind: "action",
-      label: action.enabled ? action.title : `${action.title} (unavailable)`,
+      label: action.testReply ? "Test reply" : action.enabled ? action.title : `${action.title} (unavailable)`,
       action,
     })),
     { kind: "dismiss", label: notification.dismissLabel || "Dismiss" },

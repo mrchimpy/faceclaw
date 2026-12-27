@@ -1,0 +1,132 @@
+package com.faceclaw.app
+
+import android.app.KeyguardManager
+import android.app.Notification
+import android.app.PendingIntent
+import android.app.RemoteInput
+import android.content.Intent
+import android.os.Build
+import android.os.Bundle
+import android.os.Process
+import android.os.SystemClock
+import android.service.notification.StatusBarNotification
+import org.json.JSONObject
+import java.util.UUID
+
+/** One local review at a time. Never expose a PendingIntent, result key or arbitrary send API to JS. */
+internal object NotificationTestReply {
+    private const val TEXT = "FaceClaw test reply."
+    private const val REVIEW_MS = 60_000L
+    private const val STALE = "Notification changed"
+    private const val LOCKED = "Unlock phone first"
+    private const val ALREADY = "Already attempted"
+    private const val FAILED = "Reply failed"
+
+    private data class Target(
+        val key: String, val postTime: Long, val pkg: String, val title: String,
+        val shortcut: String?, val index: Int, val label: String, val resultKey: String,
+        val intent: PendingIntent
+    )
+    private data class Review(val ticket: String, val target: Target, val deadline: Long)
+    private var review: Review? = null
+    // Keep an attempt until the post changes or disappears. Never automatically retry.
+    private val attempted = mutableMapOf<String, Long>()
+
+    /** A free-form field alone could also be a search, note or other non-message action. */
+    fun input(sbn: StatusBarNotification, action: Notification.Action): RemoteInput? {
+        // Below S there is no public PendingIntent.isImmutable check.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || sbn.user != Process.myUserHandle()) return null
+        val field = action.remoteInputs?.singleOrNull() ?: return null
+        if (!field.allowFreeFormInput || field.resultKey.isBlank()) return null
+        val n = sbn.notification
+        if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return null
+        val intent = action.actionIntent ?: return null
+        if (intent.isImmutable || intent.creatorPackage != sbn.packageName || intent.creatorUid != sbn.uid) return null
+        when (action.semanticAction) {
+            Notification.Action.SEMANTIC_ACTION_REPLY -> Unit
+            Notification.Action.SEMANTIC_ACTION_NONE ->
+                if (n.category != Notification.CATEGORY_MESSAGE && !action.title.toString().trim().equals("Reply", true)) return null
+            else -> return null
+        }
+        return field
+    }
+
+    private fun target(sbn: StatusBarNotification, index: Int): Pair<Target, RemoteInput>? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
+        val n = sbn.notification
+        val action = n.actions?.getOrNull(index) ?: return null
+        val field = input(sbn, action) ?: return null
+        val title = n.extras?.getCharSequence(Notification.EXTRA_TITLE_BIG)?.toString()?.ifEmpty { null }
+            ?: n.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+        if (title.isBlank()) return null
+        return Target(sbn.key, sbn.postTime, sbn.packageName, title, n.shortcutId, index,
+            action.title.toString(), field.resultKey, action.actionIntent) to field
+    }
+
+    private fun locked(service: FaceclawMediaNotificationListenerService): Boolean {
+        val guard = service.getSystemService(KeyguardManager::class.java) ?: return true
+        // Phase 1 requires an unlocked phone even if the app didn't require authentication.
+        return guard.isDeviceLocked || guard.isKeyguardLocked
+    }
+
+    @Synchronized
+    fun prepare(service: FaceclawMediaNotificationListenerService?, key: String, postTime: String,
+                pkg: String, title: String, index: Int): String {
+        review = null
+        return try {
+            if (service == null) return STALE
+            if (locked(service)) return LOCKED
+            val sbn = service.replySource(key) ?: return STALE
+            val original = target(sbn, index)?.first ?: return STALE
+            if (original.postTime.toString() != postTime || original.pkg != pkg || original.title != title) return STALE
+            if (attempted[key] == original.postTime) return ALREADY
+            val ticket = UUID.randomUUID().toString()
+            review = Review(ticket, original, SystemClock.elapsedRealtime() + REVIEW_MS)
+            JSONObject().put("ticket", ticket).put("text", TEXT).toString()
+        } catch (_: Exception) {
+            FAILED
+        }
+    }
+
+    @Synchronized
+    fun submit(service: FaceclawMediaNotificationListenerService?, ticket: String): String {
+        val current = review?.takeIf { it.ticket == ticket } ?: return STALE
+        review = null
+        val original = current.target
+        return try {
+            if (service == null) return STALE
+            if (SystemClock.elapsedRealtime() >= current.deadline) return "Review expired"
+            val sbn = service.replySource(original.key) ?: return STALE
+            val (live, field) = target(sbn, original.index) ?: return STALE
+            if (live != original) return STALE
+            if (locked(service)) return LOCKED
+            if (attempted[live.key] == live.postTime) return ALREADY
+            val fill = Intent()
+            RemoteInput.addResultsToIntent(arrayOf(field), fill, Bundle().apply { putCharSequence(field.resultKey, TEXT) })
+            attempted[live.key] = live.postTime
+            live.intent.send(service, 0, fill)
+            "Reply submitted"
+        } catch (_: PendingIntent.CanceledException) {
+            "Action canceled"
+        } catch (_: Exception) {
+            FAILED
+        }
+    }
+
+    @Synchronized
+    fun cancel(ticket: String) {
+        if (review?.ticket == ticket) review = null
+    }
+
+    @Synchronized
+    fun changed(key: String, removed: Boolean) {
+        if (review?.target?.key == key) review = null
+        if (removed) attempted.remove(key)
+    }
+
+    @Synchronized
+    fun disconnected() {
+        review = null
+        attempted.clear()
+    }
+}

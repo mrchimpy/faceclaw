@@ -460,6 +460,16 @@ class FaceclawMediaNotificationListenerService : NotificationListenerService() {
         }
 
         @JvmStatic
+        fun prepareTestReply(key: String, postTime: String, pkg: String, title: String, index: Int): String =
+            NotificationTestReply.prepare(activeService, key, postTime, pkg, title, index)
+
+        @JvmStatic
+        fun submitTestReply(ticket: String): String = NotificationTestReply.submit(activeService, ticket)
+
+        @JvmStatic
+        fun cancelTestReply(ticket: String) = NotificationTestReply.cancel(ticket)
+
+        @JvmStatic
         fun invokeNotificationAction(key: String?, actionIndex: Int): Boolean {
             val service = activeService
             val statusBarNotification = findActiveNotificationByKey(service, key)
@@ -470,6 +480,8 @@ class FaceclawMediaNotificationListenerService : NotificationListenerService() {
             if (actions == null || actionIndex < 0 || actionIndex >= actions.size) {
                 return false
             }
+            // A re-post can replace an ordinary action at this index with a text reply.
+            if (NotificationTestReply.input(statusBarNotification, actions[actionIndex]) != null) return false
             val intent: PendingIntent? = actions[actionIndex].actionIntent
             if (intent == null) {
                 return false
@@ -859,6 +871,9 @@ class FaceclawMediaNotificationListenerService : NotificationListenerService() {
                     actionJson.put("index", index)
                     actionJson.put("title", title)
                     actionJson.put("enabled", action.actionIntent != null)
+                    if (NotificationTestReply.input(statusBarNotification, action) != null && out.optString("title").isNotBlank()) {
+                        actionJson.put("testReply", true)
+                    }
                     actionsJson.put(actionJson)
                 }
             }
@@ -912,6 +927,13 @@ class FaceclawMediaNotificationListenerService : NotificationListenerService() {
         }
     }
 
+    internal fun replySource(key: String): StatusBarNotification? {
+        if (activeService !== this) return null
+        return getActiveNotifications(arrayOf(key))?.singleOrNull()?.takeIf {
+            it.key == key && shouldShowNotificationInList(this, it)
+        }
+    }
+
     override fun onListenerConnected() {
         activeService = this
         super.onListenerConnected()
@@ -925,6 +947,7 @@ class FaceclawMediaNotificationListenerService : NotificationListenerService() {
     override fun onListenerDisconnected() {
         if (activeService === this) {
             activeService = null
+            NotificationTestReply.disconnected()
             lastListenerDisconnectAtMs = System.currentTimeMillis()
             Log.w(TAG, "notification listener disconnected")
             notifyListenerStateChanged()
@@ -935,6 +958,7 @@ class FaceclawMediaNotificationListenerService : NotificationListenerService() {
 
     override fun onNotificationPosted(statusBarNotification: StatusBarNotification?) {
         super.onNotificationPosted(statusBarNotification)
+        statusBarNotification?.let { NotificationTestReply.changed(it.key, removed = false) }
         if (!shouldShowNotificationInList(this, statusBarNotification)) {
             // An update that takes a listed notification off the list removes it as far as the glasses go.
             if (forgetActiveNotificationWakeKey(statusBarNotification)) {
@@ -948,6 +972,7 @@ class FaceclawMediaNotificationListenerService : NotificationListenerService() {
     }
 
     override fun onNotificationRemoved(statusBarNotification: StatusBarNotification?) {
+        statusBarNotification?.let { NotificationTestReply.changed(it.key, removed = true) }
         // Includes notifications their source cancels on its own, e.g. a
         // short-lived foreground-service notification that was standing in
         // for one posted moments later under another key.
