@@ -4,6 +4,8 @@
 
 [Install and test P2.2 on the G2 and R1](tests/native/VoiceReplyP22.md) · [P2.2 branch](https://github.com/mrchimpy/faceclaw/tree/feature/notification-replies-phase2-2) · [P2.1 starting point](https://github.com/mrchimpy/faceclaw/commit/e56f34d06bbb7bdc9eda635c0ac91648dd45d7d4)
 
+**Field result · December 27, 2026.** The operator confirmed that the signed P2.2 build works on the G2. This is an overall pass. Individual [checks A–E](tests/native/VoiceReplyP22.md) were not reported separately. The app-specific SMS and Discord results below belong to the original P2 trial.
+
 **Tap to finish early or keep speaking for up to 90 seconds.** Both paths stop the microphone and open review after final transcription. The clock starts at **Listening**. Every re-recording gets its own 90 seconds. No tap is needed at the limit. Nothing sends until you choose **Send** and tap.
 
 | Step | Behavior |
@@ -40,8 +42,6 @@ The build verified APK v2 signing, alignment, install identity and ARM64 librari
 The [Android 16 notification check](https://github.com/mrchimpy/faceclaw/actions/runs/52143195204) launched the original APK alongside P2.1. An instrumented copy simulated a 147-second delay for startup, a full recording and decoding, then staged the transcript and waited another 65 seconds. The local test receiver received the reviewed text exactly once after explicit submission. Cancellation, replacement, removal, replay and duplicate attempts were blocked. No external recipient was contacted.
 
 The [Android 16 speech replay](https://github.com/mrchimpy/faceclaw/actions/runs/52143195205) used the same source APK. Moonshine and Whisper each recognized both target words in a short synthetic recording and produced a single final transcript before stopping. This checks recognition separately from the 90-second timing test.
-
-**P2.2 still needs field checks on the OnePlus 15, G2 and R1.** The previous SMS and Discord passes below apply to the original P2 trial.
 
 ## Phase 2.1 · Earlier one-minute trial
 
@@ -169,7 +169,7 @@ The [Android 16 emulator run](https://github.com/mrchimpy/faceclaw/actions/runs/
 | 1 · Fixed text | Detect eligible notification actions, review one fixed message, and submit through Android RemoteInput. | A controlled recipient gets the exact text once. Cancel, lock, stale and replay cases send nothing. Ordinary actions still work. |
 | 2 · Local dictation | Replace the fixed string with an on-device transcript. Reuse Moonshine or Whisper. Show the recipient and full draft, with Send, Re-record and Cancel. | No PC or cloud transcription. Empty, partial or canceled captures never submit. Long replies remain reviewable. |
 | 2.1 · Reply menus and timing | Preserve the P2 tap gestures. Put Voice reply first and Send one step below Cancel. Allow 60 seconds to record, unlimited review and immediate return after submission. | [Run A–E](tests/native/VoiceReplyP21.md) on the G2 with SMS and Discord. Verify expiry never sends, phone dismissal still closes the draft and there is one delivery per approved reply. |
-| 2.2 · Automatic review | Allow 90 seconds from Listening. Stop and preserve the final transcript for review at the limit. Keep explicit Send and the tested gesture layout. | [Run A–E](tests/native/VoiceReplyP22.md). Check the final words, a long review with no submission, early finish, cancellation and one deliberate send per intended conversation. |
+| 2.2 · Automatic review | Allow 90 seconds from Listening. Stop and preserve the final transcript for review at the limit. Keep explicit Send and the tested gesture layout. | Overall G2 field pass reported December 27, 2026. [Checks A–E](tests/native/VoiceReplyP22.md) cover the final words, extended review, early finish, cancellation and one delivery per approved reply. |
 | 3 · G2 and R1 controls | Keep the tested tap gestures. Check focus changes and interruptions. | Exercise list, tray, popup, screen changes, app switching and interruptions. No text reaches the wrong window. |
 | 4 · Bluetooth input | Prefer a working headset input, show the active source and fall back to G2 microphones when appropriate. | Verify actual audio source with headset present, absent, removed during capture and reconnected. |
 | 5 · Compatibility | Test SMS, RCS, Signal, WhatsApp and any other approved apps with inline replies. Exercise grouped threads, profile boundaries, lock policy, reconnect and stale actions. | Record results per app and OS version. Keep unsupported cases explicit. Recheck My Relay background launch and idle behavior. |
