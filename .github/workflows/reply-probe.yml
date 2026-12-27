@@ -1,7 +1,7 @@
 name: Verify notification reply trial
 on:
   push:
-    branches: [feature/notification-replies-phase2-2]
+    branches: [feature/bluetooth-microphone-bt1]
     paths:
       - 'tests/native/replies/**'
       - '.github/workflows/reply-probe.yml'
@@ -20,23 +20,23 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Get matching Phase 2.2 APK and verified Phase 2.1 build
+      - name: Get matching BT1 APK and verified Phase 2.2 build
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           sudo chown "$(id -u):$(id -g)" /dev/kvm
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0'
-          gh run download 52139200478 -n FaceClaw-0.9.1-Reply-P2.1 -D "$RUNNER_TEMP"
-          echo "e0adba9b4ed2a1f9049f22d58a38403925dcab98f95e80b22d6d7deefdfd6d9a  $RUNNER_TEMP/FaceClaw-0.9.1-Reply-P2.1.apk" | sha256sum -c -
+          gh run download 52142408301 -n FaceClaw-0.9.1-Reply-P2.2 -D "$RUNNER_TEMP"
+          echo "81344907bdd15833a270d83a7f88de83adc2c0a68fb3999f2eea1307183af4ec  $RUNNER_TEMP/FaceClaw-0.9.1-Reply-P2.2.apk" | sha256sum -c -
           for attempt in {1..95}; do
             read -r run status sha <<< "$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/runs" -f branch="$GITHUB_REF_NAME" -f event=push --jq '[.workflow_runs[] | select(.path == ".github/workflows/notification-replies.yml")][0] | [.id, (.conclusion // .status), .head_sha] | @tsv')"
             echo "Trial build $run ($sha) is $status"
             case "$status" in
               success)
                 git diff --exit-code "$sha" HEAD -- App_Resources app native package-lock.json .github/workflows/notification-replies.yml
-                gh run download "$run" -n FaceClaw-0.9.1-Reply-P2.2 -D "$RUNNER_TEMP"
-                sha256sum "$RUNNER_TEMP/FaceClaw-0.9.1-Reply-P2.2.apk"
+                gh run download "$run" -n FaceClaw-0.9.1-BT1 -D "$RUNNER_TEMP"
+                sha256sum "$RUNNER_TEMP/FaceClaw-0.9.1-BT1.apk"
                 exit 0 ;;
               failure|cancelled|timed_out) exit 1 ;;
             esac

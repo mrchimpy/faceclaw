@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # Run only in the disposable CI emulator. No real accounts, networks or messaging providers.
 set -euo pipefail
-pkg=com.faceclaw.app.reply091p22
+pkg=com.faceclaw.app.bt091t1
 probe=org.faceclaw.replyprobe
 src=$PWD/tests/native/replies
 tools=$ANDROID_HOME/build-tools/36.0.0
 jar=$ANDROID_HOME/platforms/android-36/android.jar
 cd "$RUNNER_TEMP"
 adb shell wm dismiss-keyguard
-adb install --no-incremental FaceClaw-0.9.1-Reply-P2.1.apk
 adb install --no-incremental FaceClaw-0.9.1-Reply-P2.2.apk
+adb install --no-incremental FaceClaw-0.9.1-BT1.apk
 adb shell am start -W -n "$pkg/com.tns.NativeScriptActivity"
 sleep 12
 adb shell pidof "$pkg"
@@ -17,7 +17,7 @@ adb shell uiautomator dump /sdcard/launch.xml
 adb exec-out cat /sdcard/launch.xml > launch.xml
 grep -Fq "package=\"$pkg\"" launch.xml
 grep -qi "Perching on the faces of giants" launch.xml
-echo 'Original trial launches beside Reply P2.1'
+echo 'BT1 launches beside Reply P2.2'
 
 # Instrumentation must have the target signature. Re-sign a temporary copy only.
 adb uninstall "$pkg"
@@ -30,7 +30,7 @@ zip -jq helper.apk dex/classes.dex
 export PASS="$(openssl rand -hex 24)"
 trap 'rm -f fixture.jks' EXIT
 keytool -genkeypair -keystore fixture.jks -alias fixture -keyalg RSA -keysize 2048 -storepass:env PASS -keypass:env PASS -validity 2 -dname 'CN=Disposable local fixture'
-for apk in FaceClaw-0.9.1-Reply-P2.2.apk aligned.apk; do
+for apk in FaceClaw-0.9.1-BT1.apk aligned.apk; do
     "$tools/apksigner" sign --ks fixture.jks --ks-pass env:PASS --out "probe-$apk" "$apk"
     adb install --no-incremental -g "probe-$apk"
 done

@@ -15,7 +15,7 @@ zip -0qr helper.apk assets
 export PASS="$(openssl rand -hex 24)"
 trap 'rm -f speech.jks' EXIT
 keytool -genkeypair -keystore speech.jks -alias test -keyalg RSA -keysize 2048 -storepass:env PASS -keypass:env PASS -validity 2 -dname 'CN=Disposable speech fixture'
-for apk in FaceClaw-0.9.1-Reply-P2.2.apk aligned.apk; do
+for apk in FaceClaw-0.9.1-BT1.apk aligned.apk; do
     "$tools/apksigner" sign --ks speech.jks --ks-pass env:PASS --out "speech-$apk" "$apk"
     # Fully install the large model fixture before the test reads its assets.
     adb install --no-incremental -g "speech-$apk"
@@ -30,7 +30,7 @@ report_speech_results() {
     if (( result != 0 )); then
         adb logcat -d -b crash | tail -120 || true
         adb logcat -d -s ActivityManager:I libc:E lmkd:I | tail -80 || true
-        adb shell dumpsys activity exit-info com.faceclaw.app.reply091p22 | head -80 || true
+        adb shell dumpsys activity exit-info com.faceclaw.app.bt091t1 | head -80 || true
     fi
 }
 trap report_speech_results EXIT

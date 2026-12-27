@@ -1,0 +1,44 @@
+name: BT1 Android host tests
+on:
+  push:
+    branches: [feature/bluetooth-microphone-bt1]
+    paths:
+      - 'tests/kotlin/**'
+      - 'native/kotlin/**'
+      - '.github/workflows/bt-host-tests.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - run: npm run test:kotlin
+      - if: always()
+        run: |
+          python3 - <<'PY'
+          import glob, xml.etree.ElementTree as ET
+          counts = {}
+          for filename in glob.glob("tests/kotlin/build/test-results/**/TEST-*.xml", recursive=True):
+              suite = ET.parse(filename).getroot()
+              if suite.get("name", "").endswith(("VoiceCaptureSessionTest", "BluetoothVoiceRouteTest")):
+                  for case in suite.findall("testcase"):
+                      print(case.get("name"), [node.text for node in case.findall("failure")])
+              for key in ["tests", "failures", "errors", "skipped"]:
+                  counts[key] = counts.get(key, 0) + int(suite.get(key, 0))
+          print("Host test totals", counts)
+          PY

@@ -29,6 +29,23 @@ public final class AsrProbe extends Instrumentation {
         return file;
     }
 
+    private void noHeadset() throws Exception {
+        ClassLoader loader = getTargetContext().getClassLoader();
+        Class<?> api = loader.loadClass("com.faceclaw.app.BluetoothVoiceInput");
+        Class<?> predicate = loader.loadClass("kotlin.jvm.functions.Function0");
+        Object wanted = Proxy.newProxyInstance(loader, new Class<?>[]{predicate},
+            (proxy, method, args) -> Boolean.TRUE);
+        Object companion = api.getField("Companion").get(null);
+        android.media.AudioManager audio = getTargetContext().getSystemService(android.media.AudioManager.class);
+        int mode = audio.getMode();
+        for (int i = 0; i < 2; i++) {
+            Object source = companion.getClass().getMethod("open", android.content.Context.class, predicate)
+                .invoke(companion, getTargetContext(), wanted);
+            if (source != null || audio.getMode() != mode) throw new AssertionError("Unexpected device capture");
+        }
+        Log.i(TAG, "PASS two headset-free attempts leave audio mode alone and return no phone source");
+    }
+
     private void decode(String kind, File recording) throws Exception {
         ClassLoader loader = getTargetContext().getClassLoader();
         Class<?> api = loader.loadClass("com.faceclaw.app.FaceclawVoiceController");
@@ -58,6 +75,7 @@ public final class AsrProbe extends Instrumentation {
             return null;
         });
         api.getMethod("setListener", callbacks).invoke(controller, listener);
+        api.getMethod("setPreferBluetooth", boolean.class).invoke(controller, true);
         api.getMethod("setReplay", String.class, long.class).invoke(controller, recording.getAbsolutePath(), 0L);
         api.getMethod("setOnboardModelKind", String.class).invoke(controller, kind);
         api.getMethod("start", String.class, int.class).invoke(controller, "onboard", 7);
@@ -74,6 +92,7 @@ public final class AsrProbe extends Instrumentation {
     public void onStart() {
         Bundle result = new Bundle();
         try {
+            noHeadset();
             Log.i(TAG, "Copying synthetic audio and checked local models");
             File recording = copy("sample.mka");
             String root = "faceclaw-voice-asr/";
