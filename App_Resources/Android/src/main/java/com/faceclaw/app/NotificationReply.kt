@@ -7,6 +7,8 @@ import android.app.RemoteInput
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
 import android.service.notification.StatusBarNotification
@@ -14,8 +16,9 @@ import org.json.JSONObject
 import java.util.UUID
 
 /** One local review at a time. Never expose a PendingIntent, result key or arbitrary send API to JS. */
-internal object NotificationTestReply {
-    private const val TEXT = "FaceClaw test reply."
+internal object NotificationReply {
+    private const val MAX_LENGTH = 2000
+    private val handler = Handler(Looper.getMainLooper())
     private const val REVIEW_MS = 60_000L
     private const val STALE = "Notification changed"
     private const val LOCKED = "Unlock phone first"
@@ -27,7 +30,7 @@ internal object NotificationTestReply {
         val shortcut: String?, val index: Int, val label: String, val resultKey: String,
         val intent: PendingIntent
     )
-    private data class Review(val ticket: String, val target: Target, val deadline: Long)
+    private data class Review(val ticket: String, val target: Target, val deadline: Long, val text: String? = null)
     private var review: Review? = null
     // Keep an attempt until the post changes or disappears. Never automatically retry.
     private val attempted = mutableMapOf<String, Long>()
@@ -65,8 +68,17 @@ internal object NotificationTestReply {
 
     private fun locked(service: FaceclawMediaNotificationListenerService): Boolean {
         val guard = service.getSystemService(KeyguardManager::class.java) ?: return true
-        // Phase 1 requires an unlocked phone even if the app didn't require authentication.
+        // The trial requires an unlocked phone even if the app didn't require authentication.
         return guard.isDeviceLocked || guard.isKeyguardLocked
+    }
+
+    // Only the unguessable ID is captured by the expiry task. Clearing a draft
+    // never keeps a copy of its contents alive until a later timer fires.
+    private fun remember(target: Target, text: String? = null): String {
+        val ticket = UUID.randomUUID().toString()
+        review = Review(ticket, target, SystemClock.elapsedRealtime() + REVIEW_MS, text)
+        handler.postDelayed({ cancel(ticket) }, REVIEW_MS)
+        return JSONObject().put("ticket", ticket).put("text", text ?: "").toString()
     }
 
     @Synchronized
@@ -80,9 +92,26 @@ internal object NotificationTestReply {
             val original = target(sbn, index)?.first ?: return STALE
             if (original.postTime.toString() != postTime || original.pkg != pkg || original.title != title) return STALE
             if (attempted[key] == original.postTime) return ALREADY
-            val ticket = UUID.randomUUID().toString()
-            review = Review(ticket, original, SystemClock.elapsedRealtime() + REVIEW_MS)
-            JSONObject().put("ticket", ticket).put("text", TEXT).toString()
+            remember(original)
+        } catch (_: Exception) {
+            FAILED
+        }
+    }
+
+    /** A capture ticket cannot send. Exchange it once for a frozen review. */
+    @Synchronized
+    fun stage(service: FaceclawMediaNotificationListenerService?, ticket: String, finalText: String): String {
+        val capture = review?.takeIf { it.ticket == ticket && it.text == null } ?: return STALE
+        review = null
+        return try {
+            if (service == null || SystemClock.elapsedRealtime() >= capture.deadline) return STALE
+            if (locked(service)) return LOCKED
+            val sbn = service.replySource(capture.target.key) ?: return STALE
+            if (target(sbn, capture.target.index)?.first != capture.target) return STALE
+            val draft = finalText.trim().replace(Regex("""\s+"""), " ")
+            if (draft.isBlank()) return "No speech detected"
+            if (draft.length > MAX_LENGTH) return "Reply too long"
+            remember(capture.target, draft)
         } catch (_: Exception) {
             FAILED
         }
@@ -92,6 +121,7 @@ internal object NotificationTestReply {
     fun submit(service: FaceclawMediaNotificationListenerService?, ticket: String): String {
         val current = review?.takeIf { it.ticket == ticket } ?: return STALE
         review = null
+        val draft = current.text ?: return "Review required"
         val original = current.target
         return try {
             if (service == null) return STALE
@@ -102,7 +132,7 @@ internal object NotificationTestReply {
             if (locked(service)) return LOCKED
             if (attempted[live.key] == live.postTime) return ALREADY
             val fill = Intent()
-            RemoteInput.addResultsToIntent(arrayOf(field), fill, Bundle().apply { putCharSequence(field.resultKey, TEXT) })
+            RemoteInput.addResultsToIntent(arrayOf(field), fill, Bundle().apply { putCharSequence(field.resultKey, draft) })
             attempted[live.key] = live.postTime
             live.intent.send(service, 0, fill)
             "Reply submitted"

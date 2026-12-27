@@ -1,4 +1,5 @@
 import { GrayImage } from "../graphics/image";
+import type { ReplyEvent, ReplyMic } from "../native/reply-dictation";
 import { screenHeight, screenWidth } from "../graphics/screen-size";
 import { dimPlanes, type Plane } from "../graphics/plane";
 import { spanCurrent } from "../native/frame-timings";
@@ -60,6 +61,8 @@ export type LayerActions = {
   startVoiceCapture: (endpointing?: boolean) => Promise<void> | void;
   /** Stop push-to-talk; awaits native recognition, or commits a cloud provider for a final result. */
   stopVoiceCapture: () => Promise<void> | void;
+  startReplyDictation?: (notify: (event: ReplyEvent) => void) => ReplyMic | string;
+  isReplyRecording?: () => boolean;
   /**
    * Start continuous capture on behalf of `client` (one id per window); shares
    * the mic with push-to-talk, and runs while any client wants it. Calling it

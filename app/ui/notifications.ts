@@ -6,11 +6,12 @@ import { GrayImage, type UiFont } from "../graphics/image";
 import { LIST_ROW_TEXT_INSET, centeredTextY, lineStep, listRowHeight } from "./metrics";
 import {
   ALL_NOTIFICATIONS,
-  cancelTestReply,
+  cancelVoiceReply,
   dismissNotification,
   invokeNotificationAction,
-  prepareTestReply,
-  submitTestReply,
+  prepareVoiceReply,
+  stageVoiceReply,
+  submitVoiceReply,
   readActiveNotifications,
   readNotificationCustomView,
   readNotificationIconByKey,
@@ -21,7 +22,8 @@ import {
   type NotificationImageResult,
 } from "../native/notification-icons";
 import { setNotificationSourceEnabled } from "../native/notification-sources";
-import { NOTIFICATION_ICON_SIZE, type TestReplyReview } from "../native/notification-types";
+import type { ReplyMic, ReplyEvent } from "../native/reply-dictation";
+import { NOTIFICATION_ICON_SIZE } from "../native/notification-types";
 import { notificationEmptyMessage } from "../native/notification-access";
 import { noteStaleDataUsed, renderPassAllowsStaleData } from "../util/render-freshness";
 import { type InputEvent } from "./gestures";
@@ -234,6 +236,21 @@ export class NotificationsListLayer implements Layer {
   }
 }
 
+type ReplyDraft = {
+  source: AndroidNotification;
+  index: number;
+  ticket: string;
+  phase: "starting" | "listening" | "finishing" | "review";
+  mic?: ReplyMic;
+  expiry?: ReturnType<typeof setTimeout>;
+  text: string;
+  model: string;
+  page: number;
+  layout?: string;
+  painted: boolean;
+};
+type ReviewAction = "Cancel" | "Re-record" | "Next page" | "Previous" | "Send";
+
 /**
  * One notification's full content plus its action menu. Sized to its hosting
  * stack: the Notifications app viewport, or the interior of the shell's
@@ -241,10 +258,12 @@ export class NotificationsListLayer implements Layer {
  */
 export class SingleNotificationLayer implements Layer {
   /** The action column; its items are rebuilt from the live notification on every paint and input. */
-  private readonly detailMenu = createNotificationActionMenu<DetailMenuItem>((item) => item.kind === "disable-source");
+  private readonly detailMenu = createNotificationActionMenu<DetailMenuItem>(
+    (item) => item.kind === "disable-source" || (item.kind === "action" && !!item.action.voiceReply),
+  );
   private confirmation: { source: AndroidNotification; menu: Menu<ConfirmationItem> } | null = null;
-  private readonly replyMenu = createNotificationActionMenu<{ label: string }>();
-  private reply: (TestReplyReview & { app: string; title: string; painted: boolean }) | null = null;
+  private readonly replyMenu = createNotificationActionMenu<{ label: ReviewAction }>(() => true);
+  private reply: ReplyDraft | null = null;
   private replyStatus = "";
   // The last paint, which a tray-hosted layer repeats once its notification
   // is gone, until the tray swaps in a neighbour's (see closeUnavailableNotification).
@@ -260,14 +279,23 @@ export class SingleNotificationLayer implements Layer {
     return this.confirmation !== null || !!this.replyStatus;
   }
 
-  onRemoved(): void {
-    if (this.reply) cancelTestReply(this.reply.ticket);
+  replyInProgress(): boolean { return this.reply !== null; }
+
+  cancelReply(status = ""): void {
+    const draft = this.reply;
     this.reply = null;
-    this.replyStatus = "";
+    this.replyStatus = status;
+    if (!draft) return;
+    clearTimeout(draft.expiry);
+    cancelVoiceReply(draft.ticket);
+    draft.mic?.cancel();
+    this.detailMenu.setItems(this.detailMenu.items, 0);
   }
 
+  onRemoved(): void { this.cancelReply(); }
+
   paint(ctx: LayerContext, paintBelow: PaintBelow): GrayImage {
-    if (this.reply || this.replyStatus) return this.paintReply(ctx);
+    if (this.replyStatus) return this.paintReply(ctx);
     if (this.confirmation) return this.paintConfirmation(ctx);
     const font = getDefaultSmallFont();
     const viewport = ctx.stack.getBaseSize();
@@ -275,7 +303,14 @@ export class SingleNotificationLayer implements Layer {
     const notification = readActiveNotifications(ALL_NOTIFICATIONS).find((item) => item.key === this.notificationKey);
 
     if (!notification) {
+      this.cancelReply();
       return this.closeUnavailableNotification(ctx, paintBelow);
+    }
+    if (this.reply) {
+      const { source } = this.reply;
+      if (source.postTime !== notification.postTime || source.title !== notification.title ||
+          source.packageName !== notification.packageName) this.cancelReply("Notification changed");
+      return this.paintReply(ctx);
     }
 
     this.detailMenu.setItems(buildDetailMenu(notification, this.options.origin));
@@ -295,15 +330,29 @@ export class SingleNotificationLayer implements Layer {
       return;
     }
     if (this.reply) {
-      if (event.type === "double-click" || (event.type === "click" && this.replyMenu.selectedIndex !== 1)) {
-        this.onRemoved();
-        this.detailMenu.setItems(this.detailMenu.items, 0);
-      } else if (event.type === "click" && this.reply.painted) {
-        const ticket = this.reply.ticket;
-        this.reply = null;
-        this.replyStatus = submitTestReply(ticket);
-      } else if (event.type === "scroll-up" || event.type === "scroll-down") {
-        await this.replyMenu.handleInput(event);
+      const draft = this.reply;
+      if (event.type === "double-click") {
+        this.cancelReply();
+      } else if (draft.phase === "listening" && event.type === "click") {
+        draft.phase = "finishing";
+        draft.mic?.finish();
+      } else if (draft.phase === "review" && draft.painted) {
+        if (event.type === "scroll-up" || event.type === "scroll-down") {
+          await this.replyMenu.handleInput(event);
+        } else if (event.type === "click") {
+          const action = this.replyMenu.selectedItem?.label;
+          if (action === "Next page" || action === "Previous") {
+            draft.page += action === "Next page" ? 1 : -1;
+            draft.painted = false;
+          } else if (action === "Send") {
+            this.reply = null;
+            clearTimeout(draft.expiry);
+            this.replyStatus = submitVoiceReply(draft.ticket);
+          } else {
+            this.cancelReply();
+            if (action === "Re-record") this.beginReply(draft.source, draft.index, ctx);
+          }
+        }
       }
       return;
     }
@@ -337,14 +386,8 @@ export class SingleNotificationLayer implements Layer {
     if (item.kind === "back") {
       this.close(ctx);
     } else if (item.kind === "action") {
-      if (item.action.testReply) {
-        const review = prepareTestReply(notification, item.action.index);
-        if (typeof review === "string") {
-          this.replyStatus = review;
-        } else {
-          this.reply = { ...review, app: notification.appName || notification.packageName, title: notification.title, painted: false };
-          this.replyMenu.setItems([{ label: "Cancel" }, { label: "Send test" }], 0);
-        }
+      if (item.action.voiceReply) {
+        this.beginReply(notification, item.action.index, ctx);
         return;
       }
       invokeNotificationAction(this.notificationKey, item.action.index);
@@ -378,29 +421,102 @@ export class SingleNotificationLayer implements Layer {
     }
   }
 
+  private beginReply(source: AndroidNotification, index: number, ctx: LayerContext): void {
+    const capture = prepareVoiceReply(source, index);
+    if (typeof capture === "string") {
+      this.replyStatus = capture;
+      return;
+    }
+    const draft: ReplyDraft = {
+      source, index, ticket: capture.ticket, phase: "starting", text: "", model: "", page: 0, painted: false,
+    };
+    this.reply = draft;
+    const mic = ctx.actions.startReplyDictation?.((event: ReplyEvent) => {
+      // The old worker can finish after dismissal, cancellation or another take.
+      if (this.reply !== draft || draft.phase === "review") return;
+      if (event.kind === "error") {
+        this.cancelReply(event.text);
+      } else if (event.kind === "listening" && draft.phase === "starting") {
+        draft.phase = "listening";
+        draft.model = event.text;
+      } else if (event.kind === "partial" && draft.phase === "listening") {
+        draft.text = event.text;
+      } else if (event.kind === "final" && draft.phase === "finishing") {
+        draft.mic = undefined;
+        const review = event.text.trim() ? stageVoiceReply(draft.ticket, event.text) : "No speech detected";
+        if (typeof review === "string") {
+          this.cancelReply(review);
+        } else {
+          draft.phase = "review";
+          draft.ticket = review.ticket;
+          draft.text = review.text;
+          draft.expiry = setTimeout(() => {
+            if (this.reply !== draft) return;
+            this.cancelReply("Review expired");
+            ctx.actions.requestRender();
+          }, 60_000);
+        }
+      }
+      ctx.actions.requestRender();
+    }) ?? "Dictation unavailable";
+    if (typeof mic === "string") this.cancelReply(mic);
+    else draft.mic = mic;
+  }
+
   private paintReply(ctx: LayerContext): GrayImage {
     const viewport = ctx.stack.getBaseSize();
     const image = new GrayImage(viewport.width, viewport.height, 0);
     const font = getDefaultSmallFont();
     const { contentX, contentWidth, top, bottom, menuBox } = notificationDetailLayout(viewport);
-    const review = this.reply;
-    if (review) {
-      const clean = (line: string) => truncateText(font, line.replace(/\s+/g, " ").trim(), contentWidth);
-      const lines = [clean(review.app), clean(review.title), ...wrapText(font, review.text, contentWidth)];
-      if (lines.length * lineStep(font) <= bottom - top) {
-        lines.forEach((line, i) => image.drawText(font, contentX, top + i * lineStep(font), line, i === 0 ? 170 : 245));
+    const width = viewport.width - viewport.padding.left - viewport.padding.right;
+    const step = lineStep(font);
+    const rows = Math.floor((bottom - top) / step);
+    const line = (value: string, row: number, gray = 245) => image.drawText(font, contentX, top + row * step, value, gray);
+    const draft = this.reply;
+    if (draft) {
+      const { appName, packageName, title } = draft.source;
+      const clean = (value: string, limit: number) => truncateText(font, value.replace(/\s+/g, " ").trim(), limit);
+      if (rows < 3 || contentWidth <= 0) {
+        this.cancelReply("Use a smaller font");
+      } else if (draft.phase !== "review") {
+        line(clean((appName || packageName) + " / " + title, width), 0, 175);
+        const listening = draft.phase === "listening";
+        line(clean(listening ? "Listening (" + draft.model + ")" :
+          draft.phase === "starting" ? "Starting microphone..." : "Transcribing...", width), 1);
+        const tips = wrapText(font, listening ? "Tap to review. Double-tap to cancel." : "Double-tap to cancel.", width);
+        const room = Math.max(0, rows - 2 - tips.length);
+        if (room) wrapText(font, draft.text, width).slice(-room).forEach((part, i) => line(part, i + 2, 200));
+        tips.forEach((tip, i) => line(tip, Math.max(2, rows - tips.length) + i));
+        return image;
+      } else {
+        const lines = wrapText(font, draft.text, contentWidth);
+        const perPage = rows - 2;
+        const pages = Math.ceil(lines.length / perPage);
+        const layout = [contentWidth, perPage, step, pages].join("/");
+        if (draft.layout !== layout) {
+          draft.layout = layout;
+          draft.page = 0;
+          draft.painted = false;
+        }
+        const first = draft.page * perPage;
+        const counter = pages > 1 ? (draft.page + 1) + "/" + pages + "  " : "";
+        line(clean(counter + (appName || packageName), contentWidth), 0, 170);
+        line(clean(title, contentWidth), 1);
+        lines.slice(first, first + perPage).forEach((part, i) => line(part, i + 2));
+        // All pages must be visited in order. Each new page starts on Cancel.
+        if (!draft.painted) {
+          const labels: ReviewAction[] = ["Cancel", "Re-record", draft.page + 1 < pages ? "Next page" : "Send"];
+          if (draft.page > 0) labels.push("Previous");
+          this.replyMenu.setItems(labels.map((label) => ({ label })), 0);
+        }
         this.replyMenu.paint(image, menuBox, ctx.stack.isFocused());
-        review.painted = true;
+        draft.painted = true;
         return image;
       }
-      // Never offer Send on a display too small to see the exact text.
-      this.onRemoved();
-      this.replyStatus = "Use a smaller font";
     }
-    const width = viewport.width - viewport.padding.left - viewport.padding.right;
     const lines = wrapText(font, this.replyStatus, width);
-    lines.forEach((line, i) => image.drawText(font, contentX, top + i * lineStep(font), line, 245));
-    image.drawText(font, contentX, top + lines.length * lineStep(font), "Tap to close", 170);
+    lines.forEach((part, i) => line(part, i));
+    line("Tap to close", lines.length, 170);
     return image;
   }
 
@@ -726,7 +842,7 @@ function buildDetailMenu(notification: AndroidNotification, origin: SingleNotifi
     { kind: "back", label: "Back" },
     ...notification.actions.map((action): DetailMenuItem => ({
       kind: "action",
-      label: action.testReply ? "Test reply" : action.enabled ? action.title : `${action.title} (unavailable)`,
+      label: action.voiceReply ? "Voice reply" : action.enabled ? action.title : `${action.title} (unavailable)`,
       action,
     })),
     { kind: "dismiss", label: notification.dismissLabel || "Dismiss" },

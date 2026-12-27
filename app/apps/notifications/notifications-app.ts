@@ -1,4 +1,4 @@
-import { NotificationsListLayer } from "../../ui/notifications";
+import { NotificationsListLayer, SingleNotificationLayer } from "../../ui/notifications";
 import { NOTIFICATIONS_SETTINGS_SECTION } from "../../ui/dashboard/settings-menus";
 import { onAndroidNotificationsChanged } from "../../native/notification-icons";
 import {
@@ -23,7 +23,18 @@ export function createNotificationsAppWindow(
 ): InProcessWindow {
   // Newly posted notifications repaint the list while the window is open.
   let offNotificationsChanged: (() => void) | null = null;
+  const cancelReply = () => {
+    if (created.stack.topMatches((layer) => {
+      if (!(layer instanceof SingleNotificationLayer) || !layer.replyInProgress()) return false;
+      layer.cancelReply();
+      return true;
+    })) created.requestRender();
+  };
   const created = createInProcessWindow({
+    onAppMenuOpened: cancelReply,
+    onSystemMenuOpened: cancelReply,
+    setScreenOn: (on) => { if (!on) cancelReply(); },
+    onForegroundChanged: (foreground) => { if (!foreground) cancelReply(); },
     appId: "notifications",
     windowId: NOTIFICATIONS_WINDOW_ID,
     title: "Notifications",
@@ -47,6 +58,7 @@ export function createNotificationsAppWindow(
       options.onClosed();
     },
   });
+  created.window.setInputFocus = (focused) => { if (!focused) cancelReply(); };
   offNotificationsChanged = onAndroidNotificationsChanged(() => created.requestRender());
   return created;
 }

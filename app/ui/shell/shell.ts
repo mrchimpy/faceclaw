@@ -899,7 +899,7 @@ class Shell {
     // A foreground window that is playing video holds it off the same way.
     const foreground = this.foregroundWindow();
     if (this.activeVoiceLayer || this.activeKeyboardLayer || this.assistantSession?.isTurnActive() ||
-        foreground?.isVoiceCapturing?.() || foreground?.keepsScreenOn?.()) {
+        this.config.actions.isReplyRecording?.() || foreground?.isVoiceCapturing?.() || foreground?.keepsScreenOn?.()) {
       this.lastInputAtMs = nowMs;
       return false;
     }
@@ -960,7 +960,7 @@ class Shell {
       () => {
         // Something over the popup (a voice dialog, the system menu) is in
         // use; count that as interaction rather than closing underneath it.
-        if (this.stack.topMatches((layer) => layer === popup.modal)) close();
+        if (!content?.replyInProgress() && this.stack.topMatches((layer) => layer === popup.modal)) close();
         else timeout.restart();
       },
     );
@@ -1077,7 +1077,7 @@ class Shell {
     // Even AI app never launches, so the firmware does not power the display
     // for us either -- actions that need it wake the screen themselves.
     if (event.type === "wakeword") {
-      if (this.foregroundWindow()?.isVoiceCapturing?.()) return { shell: true, window: false };
+      if (this.config.actions.isReplyRecording?.() || this.foregroundWindow()?.isVoiceCapturing?.()) return { shell: true, window: false };
       const action = wakeWordActionSetting.get();
       if (action === "off") {
         return { shell: false, window: false };

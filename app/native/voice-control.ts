@@ -270,6 +270,9 @@ export class FaceclawVoiceControlBridge {
     this.acquireCapture("ptt", options);
   }
 
+  /** Current on-device worker, including startup failure and unexpected disconnect. */
+  nativeCompletion(): Promise<void> { return this.nativeCaptureFinished; }
+
   /** End push-to-talk: for cloud, commit for a final result if it was the last holder. */
   stopPushToTalk(): Promise<void> | void {
     // Shared continuous capture keeps running; cloud providers finalize via

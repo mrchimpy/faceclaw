@@ -59,6 +59,7 @@ import { isPreviewOnlyMode } from "../phone-ui/onboarding-state";
 import { claimGlassesOnboardingAutoLaunch, ONBOARDING_APP_ID } from "../apps/onboarding/onboarding-progress";
 import { beginRenderPass, endRenderPass } from "../util/render-freshness";
 import { VoiceReplay, voiceControlBridge } from "../native/voice-control";
+import { ReplyDictation, type ReplyEvent } from "../native/reply-dictation";
 import { voiceActivity } from "../ui/shell/voice-activity";
 import { GrayImage } from "../graphics/image";
 import { flattenPlanesWithDraws, planesFingerprint, type Plane } from "../graphics/plane";
@@ -411,6 +412,14 @@ class DashboardController {
       endTextSettingEdit: () => this.endTextSettingEdit(),
       startVoiceCapture: (endpointing = false) => this.startVoiceCapture(endpointing),
       stopVoiceCapture: () => this.stopVoiceCapture(),
+      startReplyDictation: (notify: (event: ReplyEvent) => void) => {
+        if (!hasMicrophonePermission()) return "Allow microphone access on your phone";
+        const preview = this.isPreviewDisplayActive();
+        if (!preview && (this.phase !== "connected" || !this.communicator)) return "Connect your glasses";
+        if (this.continuousClients.size) return "Stop continuous transcription first";
+        return this.replyDictation.start(this.voiceCaptureOptions(preview ? null : this.communicator), notify);
+      },
+      isReplyRecording: () => this.replyDictation.busy,
       startContinuousVoiceCapture: (client: string, options?: ContinuousCaptureOptions) =>
         this.startContinuousVoiceCapture(client, options),
       stopContinuousVoiceCapture: (client: string) => this.stopContinuousVoiceCapture(client),
@@ -458,6 +467,7 @@ class DashboardController {
           (options) => createNotificationsAppWindow(options, (section) => this.openSettings(section))),
       onSwitcherBarHeightChanged: () => this.applySwitcherBarHeight(),
       onScreenStateChanged: (on) => {
+        if (!on) this.replyDictation.abort();
         // Any wake of the regular UI replaces a showing Glanceboard.
         if (on) this.glance.dismiss();
         this.handleScreenStateChanged(on);
@@ -1065,6 +1075,7 @@ class DashboardController {
           if (suspended) {
             // A capture that raced the suspend lost its mic with the plugin
             // task; park it for the resume path.
+            this.replyDictation.abort();
             voiceControlBridge.handleSessionEnded();
             this.appendLog("EvenHub session suspended while screen is off");
             return;
@@ -1626,6 +1637,7 @@ class DashboardController {
           // The mic enable was session-scoped: park any live capture so
           // the next session restarts it, instead of leaving a holder that
           // makes every later request think the mic is already running.
+          this.replyDictation.abort();
           voiceControlBridge.handleSessionEnded();
         }
         this.setPhase(mappedPhase);
@@ -1656,6 +1668,7 @@ class DashboardController {
         this.handleWearState(wearing);
       });
       this.offPhoneLockState = communicator.onPhoneLockState((locked) => {
+        if (locked) this.replyDictation.abort();
         this.handlePhoneLockState(locked);
       });
       this.offBattery = communicator.onBatteryState((state) => {
@@ -1835,6 +1848,7 @@ class DashboardController {
       await mediaControllerBridge.stop().catch(() => {});
       await nightscoutBridge.stop().catch(() => {});
       weatherBridge.setSessionActive(false);
+      this.replyDictation.abort();
       voiceControlBridge.stop();
       // The parked continuous capture went with it; the next session starts
       // it afresh for any window still asking.
@@ -1984,6 +1998,7 @@ class DashboardController {
       await mediaControllerBridge.stop().catch(() => {});
       await nightscoutBridge.stop().catch(() => {});
       weatherBridge.setSessionActive(false);
+      this.replyDictation.abort();
       voiceControlBridge.handleSessionEnded();
 
       const cleanupAcked = skipFirmwareCleanup
@@ -2156,6 +2171,7 @@ class DashboardController {
    * gate even though the audio source is the G2 mic over BLE.
    */
   private pttCaptureGeneration = 0;
+  private readonly replyDictation = new ReplyDictation();
 
   private startVoiceCapture(endpointing = false): Promise<void> {
     return this.beginVoiceCapture("ptt", endpointing);
@@ -2357,6 +2373,10 @@ class DashboardController {
   }
 
   private async beginVoiceCapture(kind: "ptt" | "continuous", endpointing = false): Promise<void> {
+    if (this.replyDictation.busy) {
+      voiceControlBridge.reportStartFailed("Finish the notification reply first.");
+      return;
+    }
     const pttGeneration = kind === "ptt" ? ++this.pttCaptureGeneration : 0;
     // Preview mode captures from the phone mic (voiceCaptureOptions with a
     // null communicator); otherwise a live glasses session must be the source.
@@ -2371,6 +2391,7 @@ class DashboardController {
     await ensureVoicePermissions()
       .then(() => {
         if (kind === "ptt" && pttGeneration !== this.pttCaptureGeneration) return;
+        if (this.replyDictation.busy) return;
         if (previewCapture) {
           if (!this.isPreviewDisplayActive()) return;
         } else if (this.phase !== "connected" || this.communicator !== communicator) {

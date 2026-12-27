@@ -25,9 +25,10 @@ export function iosNotificationMessage(): string { return active?.statusMessage 
 export function iosNotificationState(): AncsState { return active?.state ?? 'disconnected' }
 export function readActiveNotifications(maxNotifications = 50) { return active?.read(maxNotifications) ?? [] }
 export function invokeNotificationAction(key: string, index: number): boolean { return active?.action(key,index) ?? false }
-export function prepareTestReply(): string { return "Reply unavailable" }
-export function submitTestReply(): string { return "Reply unavailable" }
-export function cancelTestReply(): void {}
+export function prepareVoiceReply(): string { return "Reply unavailable" }
+export function stageVoiceReply(): string { return "Reply unavailable" }
+export function submitVoiceReply(): string { return "Reply unavailable" }
+export function cancelVoiceReply(): void {}
 export function dismissNotification(key: string): boolean { return active?.dismiss(key) ?? false }
 export function onAndroidNotificationPosted(listener: (key: string) => void): () => void {
   listeners.add(listener); return () => { listeners.delete(listener) }

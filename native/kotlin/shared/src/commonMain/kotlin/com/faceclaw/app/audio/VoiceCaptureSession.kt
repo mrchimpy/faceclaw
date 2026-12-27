@@ -91,7 +91,6 @@ class VoiceCaptureSession(
         // buffers aren't amplified into pure noise.
         const val TRANSCRIPT_NORMALIZE_TARGET_PEAK = 0.9f
         const val TRANSCRIPT_NORMALIZE_MAX_GAIN = 30f
-        const val TRANSCRIPT_LOG_PREVIEW_CHARS = 80
         // Below this peak amplitude (pre-normalization, of a full-scale +/-1.0f
         // buffer) a segment is treated as silence and never reaches the Whisper
         // recognizer at all, rather than risking a hallucinated non-answer. Picked
@@ -455,6 +454,7 @@ class VoiceCaptureSession(
                 resetTranscriptState()
                 lastTranscript = ""
             }
+            if (!started) return
             endpointDetector.reset()
             suppressor?.reset()
             val verifying = verifySpeakerModelPath != null && verifyWearerEmbedding != null
@@ -934,13 +934,11 @@ class VoiceCaptureSession(
 
     private fun logTranscriptDecode(isFinal: Boolean, segmentSampleCount: Int, text: String) {
         val totalAudioSec = (committedTranscriptSampleCount + transcriptSampleCount) / SAMPLE_RATE.toDouble()
-        val preview = if (text.length <= TRANSCRIPT_LOG_PREVIEW_CHARS) text
-        else text.substring(0, TRANSCRIPT_LOG_PREVIEW_CHARS) + "..."
         logInfo(
             (if (onboardModelKind == VoiceModelKind.WHISPER) "Whisper" else "Moonshine") + " decode final=" + isFinal +
                 " audioSec=" + formatFixed(totalAudioSec, 2) +
                 " segmentAudioSec=" + formatFixed(segmentSampleCount / SAMPLE_RATE.toDouble(), 2) +
-                " textLen=" + text.length + " text=\"" + preview + "\"",
+                " textLen=" + text.length,
         )
     }
 

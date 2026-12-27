@@ -3,7 +3,7 @@ import { logCurrent, spanCurrent } from "./frame-timings";
 import { toUint8Array } from "../util/array-util";
 import { rememberNotificationSources } from "./notification-sources";
 import { PHOTO_TONE, grayImageFromPacket } from "./image-files";
-import { NOTIFICATION_ICON_SIZE, type AndroidNotification, type AndroidNotificationAction, type TestReplyReview } from "./notification-types";
+import { NOTIFICATION_ICON_SIZE, type AndroidNotification, type AndroidNotificationAction, type VoiceReplyReview } from "./notification-types";
 
 declare const com: any;
 declare const java: any;
@@ -317,11 +317,22 @@ export function readActiveNotifications(maxNotifications = 50): AndroidNotificat
   }
 }
 
-export function prepareTestReply(source: AndroidNotification, index: number): TestReplyReview | string {
+export function prepareVoiceReply(source: AndroidNotification, index: number): VoiceReplyReview | string {
   try {
-    const result = String(com.faceclaw.app.FaceclawMediaNotificationListenerService.prepareTestReply(
+    const result = String(com.faceclaw.app.FaceclawMediaNotificationListenerService.prepareVoiceReply(
       source.key, String(source.postTime), source.packageName, source.title, index,
     ));
+    if (!result.startsWith("{")) return result;
+    const review = JSON.parse(result);
+    return review.ticket && review.text === "" ? review : "Reply unavailable";
+  } catch {
+    return "Reply unavailable";
+  }
+}
+
+export function stageVoiceReply(ticket: string, text: string): VoiceReplyReview | string {
+  try {
+    const result = String(com.faceclaw.app.FaceclawMediaNotificationListenerService.stageVoiceReply(ticket, text));
     if (!result.startsWith("{")) return result;
     const review = JSON.parse(result);
     return review.ticket && review.text ? review : "Reply unavailable";
@@ -330,18 +341,18 @@ export function prepareTestReply(source: AndroidNotification, index: number): Te
   }
 }
 
-export function submitTestReply(ticket: string): string {
+export function submitVoiceReply(ticket: string): string {
   try {
     invalidateIconCaches();
-    return String(com.faceclaw.app.FaceclawMediaNotificationListenerService.submitTestReply(ticket));
+    return String(com.faceclaw.app.FaceclawMediaNotificationListenerService.submitVoiceReply(ticket));
   } catch {
     return "Reply failed";
   }
 }
 
-export function cancelTestReply(ticket: string): void {
+export function cancelVoiceReply(ticket: string): void {
   try {
-    com.faceclaw.app.FaceclawMediaNotificationListenerService.cancelTestReply(ticket);
+    com.faceclaw.app.FaceclawMediaNotificationListenerService.cancelVoiceReply(ticket);
   } catch {
     // No send path remains in the UI. The native ticket also expires.
   }
@@ -507,6 +518,6 @@ function normalizeAction(value: any): AndroidNotificationAction | null {
     index,
     title,
     enabled: Boolean(value.enabled),
-    testReply: value.testReply === true,
+    voiceReply: value.voiceReply === true,
   };
 }
