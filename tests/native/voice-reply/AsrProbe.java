@@ -61,7 +61,10 @@ public final class AsrProbe extends Instrumentation {
         api.getMethod("setReplay", String.class, long.class).invoke(controller, recording.getAbsolutePath(), 0L);
         api.getMethod("setOnboardModelKind", String.class).invoke(controller, kind);
         api.getMethod("start", String.class, int.class).invoke(controller, "onboard", 7);
-        if (!stopped.await(150, TimeUnit.SECONDS)) throw new AssertionError(kind + " timeout");
+        // ARM64 inference through the x86_64 emulator's binary translator can
+        // outlast the partial interval on every 50 ms replay block. This is a
+        // recognition and ordering check, not a real-time hardware benchmark.
+        if (!stopped.await(480, TimeUnit.SECONDS)) throw new AssertionError(kind + " timeout");
         if (finals.get() != 1 || !text.get().contains("morning") || !text.get().contains("tomorrow")) {
             throw new AssertionError(kind + " final count " + finals.get() + " synthetic result " + text.get());
         }
