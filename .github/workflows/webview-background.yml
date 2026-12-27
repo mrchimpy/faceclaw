@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   probe:
@@ -19,6 +20,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 10
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -62,6 +64,21 @@ jobs:
           </manifest>
           XML
           ./wear/gradlew -p "$work" --no-daemon assembleDebug
+      - name: Get the trial APK if the same app sources have already been built
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          runs=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/runs" \
+            -f branch="$GITHUB_REF_NAME" -f status=success -f event=push \
+            --jq '.workflow_runs[] | select(.path == ".github/workflows/webview-trial.yml") | [.id,.head_sha] | @tsv')
+          while read -r run sha; do
+            [[ -n "$sha" ]] && git merge-base --is-ancestor "$sha" HEAD || continue
+            git diff --quiet "$sha" HEAD -- . ':!tests' ':!.github/workflows/webview-background.yml' || continue
+            gh run download "$run" --name FaceClaw-WebView-Test --dir "$RUNNER_TEMP/phone"
+            sha256sum "$RUNNER_TEMP/phone/FaceClaw-WebView-Test.apk"
+            break
+          done <<< "$runs"
       - name: Prepare a loopback echo server and the emulator
         run: |
           set -euo pipefail
@@ -78,6 +95,21 @@ jobs:
           timeout 180 adb shell am instrument -w com.faceclaw.webviewprobe/.BackgroundLaunchProbe | tee "$RUNNER_TEMP/result.txt" || true
           adb logcat -d -s LaunchProbe:I FaceclawEvenHubWebView:I AndroidRuntime:E chromium:W
           grep -F 'probe=PASS' "$RUNNER_TEMP/result.txt"
+          apk="$RUNNER_TEMP/phone/FaceClaw-WebView-Test.apk"
+          abis=$(adb shell getprop ro.product.cpu.abilist)
+          echo "Emulator ABIs: $abis"
+          if [[ -f "$apk" && "$abis" == *arm64-v8a* ]]; then
+            pkg=com.faceclaw.app.webviewtest
+            adb install "$apk"
+            adb shell am start -W -n "$pkg/com.tns.NativeScriptActivity"
+            sleep 12
+            adb logcat -d -s AndroidRuntime:E NativeScript:E
+            adb shell pidof "$pkg"
+            adb shell uiautomator dump /sdcard/onboarding.xml
+            adb exec-out cat /sdcard/onboarding.xml > "$RUNNER_TEMP/onboarding.xml"
+            grep -oE 'text="[^"]+"' "$RUNNER_TEMP/onboarding.xml" | cut -c1-100
+            grep -qi 'Perching on the faces of giants' "$RUNNER_TEMP/onboarding.xml"
+          fi
           SCRIPT
       - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
