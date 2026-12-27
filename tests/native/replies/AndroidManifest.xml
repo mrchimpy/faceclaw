@@ -4,5 +4,5 @@
     <application android:label="Local reply fixture">
         <receiver android:name=".Probe$Fixture" android:exported="true" />
     </application>
-    <instrumentation android:name=".Probe" android:targetPackage="com.faceclaw.app.reply091p21" />
+    <instrumentation android:name=".Probe" android:targetPackage="com.faceclaw.app.reply091p22" />
 </manifest>

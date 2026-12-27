@@ -1,7 +1,7 @@
 name: Check local reply speech models on Android
 on:
   push:
-    branches: [feature/notification-replies-phase2-1]
+    branches: [feature/notification-replies-phase2-2]
     paths:
       - 'tests/native/voice-reply/**'
       - '.github/workflows/reply-asr.yml'
@@ -39,8 +39,8 @@ jobs:
             case "$status" in
               success)
                 git diff --exit-code "$sha" HEAD -- App_Resources app native package-lock.json .github/workflows/notification-replies.yml
-                gh run download "$run" -n FaceClaw-0.9.1-Reply-P2.1 -D "$RUNNER_TEMP"
-                sha256sum "$RUNNER_TEMP/FaceClaw-0.9.1-Reply-P2.1.apk"
+                gh run download "$run" -n FaceClaw-0.9.1-Reply-P2.2 -D "$RUNNER_TEMP"
+                sha256sum "$RUNNER_TEMP/FaceClaw-0.9.1-Reply-P2.2.apk"
                 exit 0 ;;
               failure|cancelled|timed_out) exit 1 ;;
             esac

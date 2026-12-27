@@ -164,12 +164,12 @@ public final class Probe extends Instrumentation {
             fixture("remove", false);
             check("Notification changed".equals(submit.invoke(null, removed)), "removed");
             JSONObject live = fixture("live", true);
-            // A one-minute take may finish transcribing after the original
-            // 60 s expiry. Then review beyond both that and the old capture.
+            // Simulate a slow model startup, a full 90 s take and final decoding.
+            // A staged review must also survive the old capture's cleanup task.
             String longCapture = capture(live);
-            SystemClock.sleep(61_000);
+            SystemClock.sleep(45_000 + 90_000 + 12_000);
             JSONObject review = new JSONObject((String) stage.invoke(null, longCapture, TEXT));
-            check(TEXT.equals(review.getString("text")), "final after one minute");
+            check(TEXT.equals(review.getString("text")), "final after 147 s including 90 s recording");
             String valid = review.getString("ticket");
             SystemClock.sleep(65_000);
             check("Reply submitted".equals(submit.invoke(null, valid)), "submission after 65 s review");
