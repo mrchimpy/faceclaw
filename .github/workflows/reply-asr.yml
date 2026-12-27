@@ -1,0 +1,56 @@
+name: Check local reply speech models on Android
+on:
+  push:
+    branches: [feature/notification-replies-phase2]
+    paths:
+      - 'tests/native/voice-reply/**'
+      - '.github/workflows/reply-asr.yml'
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  emulator:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 28
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Prepare synthetic speech, pinned models and matching APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sudo chown "$(id -u):$(id -g)" /dev/kvm
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0'
+          sudo apt-get -qq update
+          sudo apt-get -y -qq install ffmpeg espeak-ng
+          mkdir -p "$RUNNER_TEMP/assets"
+          espeak-ng -v en-us -s 145 -w "$RUNNER_TEMP/sample.wav" 'Good morning. I will see you tomorrow.'
+          ffmpeg -loglevel error -i "$RUNNER_TEMP/sample.wav" -ar 16000 -ac 1 -c:a pcm_s16le "$RUNNER_TEMP/assets/sample.mka"
+          python3 tests/native/voice-reply/models.py "$RUNNER_TEMP/assets"
+          for attempt in {1..95}; do
+            read -r run status sha <<< "$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/runs" -f branch="$GITHUB_REF_NAME" -f event=push --jq '[.workflow_runs[] | select(.path == ".github/workflows/notification-replies.yml")][0] | [.id, (.conclusion // .status), .head_sha] | @tsv')"
+            echo "Trial build $run ($sha) is $status"
+            case "$status" in
+              success)
+                git diff --exit-code "$sha" HEAD -- App_Resources app native package-lock.json .github/workflows/notification-replies.yml
+                gh run download "$run" -n FaceClaw-0.9.1-Reply-P2 -D "$RUNNER_TEMP"
+                sha256sum "$RUNNER_TEMP/FaceClaw-0.9.1-Reply-P2.apk"
+                exit 0 ;;
+              failure|cancelled|timed_out) exit 1 ;;
+            esac
+            sleep 10
+          done
+          exit 1
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: bash tests/native/voice-reply/emulator.sh

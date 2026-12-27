@@ -5,23 +5,29 @@ const { bordered } = require('./helpers/viewport.cjs');
 const { GrayImage } = require('../.test-build/app/graphics/image.js');
 const { Menu } = require('../.test-build/app/ui/menu-core.js');
 
-const text = 'FaceClaw test reply.';
-const ticket = 'one-review';
+const text = 'Here in five minutes, see you soon!';
+const send = ['scroll-down', 'scroll-down', 'click'];
 
 // Use the real notification parser, bridge, menu, and detail layer. No phone or app account needed.
-function scenario({ eligible = true, prepare, submit, viewport = bordered(480, 168), origin = 'notifications-list' } = {}) {
+function scenario({ eligible = true, prepare, stage, submit, micError, viewport = bordered(480, 168), origin = 'notifications-list' } = {}) {
   const events = [], labels = [];
+  const takes = [], timers = new Map();
+  const state = { gone: false, time: 1798344000123 };
   const native = {
-    getActiveNotificationsJson: () => JSON.stringify([{
-      key: 'fixture', appName: 'Inbox', packageName: 'org.fixture', title: 'Chat A', postTime: 1798344000123,
-      actions: [{ index: 3, title: 'Answer', enabled: true, testReply: eligible }],
+    getActiveNotificationsJson: () => JSON.stringify(state.gone ? [] : [{
+      key: 'fixture', appName: 'Inbox', packageName: 'org.fixture', title: 'Chat A', postTime: state.time,
+      actions: [{ index: 3, title: 'Answer', enabled: true, voiceReply: eligible }],
     }]),
-    prepareTestReply(...args) {
+    prepareVoiceReply(...args) {
       events.push(['prepare', ...args]);
-      return prepare ?? JSON.stringify({ ticket, text });
+      return prepare ?? JSON.stringify({ ticket: 'capture-' + takes.length, text: '' });
     },
-    cancelTestReply(id) { events.push(['cancel', id]); },
-    submitTestReply(id) { events.push(['submit', id]); return submit ?? 'Reply submitted'; },
+    stageVoiceReply(id, value) {
+      events.push(['stage', id, value]);
+      return stage ?? JSON.stringify({ ticket: 'review-' + takes.length, text: value.trim().replace(/\s+/g, ' ') });
+    },
+    cancelVoiceReply(id) { events.push(['cancel', id]); },
+    submitVoiceReply(id) { events.push(['submit', id]); return submit ?? 'Reply submitted'; },
     invokeNotificationAction(...args) { events.push(['ordinary', ...args]); return true; },
   };
   const font = {
@@ -39,16 +45,29 @@ function scenario({ eligible = true, prepare, submit, viewport = bordered(480, 1
     '../util/array-util': {}, './image-files': { PHOTO_TONE: { gamma: 1 } },
   };
   const com = { faceclaw: { app: { FaceclawMediaNotificationListenerService: native } } };
-  const load = loader({ global: { isAndroid: true }, com }, mocks);
+  const load = loader({ global: { isAndroid: true }, com,
+    setTimeout(f, ms) { timers.set(ms, f); return ms; }, clearTimeout(id) { timers.delete(id); } }, mocks);
   mocks['../native/notification-icons'] = {
     ...load('app/native/notification-icons.ts'),
     readNotificationIconByKey: () => ({ icon: null, stale: false }),
   };
   const { SingleNotificationLayer } = load('app/ui/notifications.ts');
-  const ctx = { stack: { getBaseSize: () => viewport, isFocused: () => true, pop: () => events.push(['close']) } };
+  const ctx = { actions: {
+    requestRender() {},
+    startReplyDictation(notify) {
+      if (micError) return micError;
+      takes.push((kind, text = '') => notify({ kind, text }));
+      return { finish() { events.push(['finish']); }, cancel() { events.push(['stop']); } };
+    },
+  }, stack: { getBaseSize: () => viewport, isFocused: () => true, pop: () => events.push(['close']) } };
   const layer = new SingleNotificationLayer('fixture', { origin });
   return {
-    events, layer,
+    events, layer, state, takes, timers,
+    async dictate(value = text) {
+      takes.at(-1)('listening', 'Moonshine');
+      await this.input('click');
+      takes.at(-1)('final', value);
+    },
     async input(...events) { for (const type of events) await layer.handleInput({ type }, ctx); },
     paint() { labels.length = 0; layer.paint(ctx); return labels.slice(); },
   };
@@ -56,57 +75,154 @@ function scenario({ eligible = true, prepare, submit, viewport = bordered(480, 1
 
 const open = ['scroll-down', 'click'];
 
-test('the exact local draft and destination appear before Send test, then one tap closes the receipt', async () => {
+
+test('tap to review waits for the final, shows the exact frozen draft and submits only the new ticket once', async () => {
   const s = scenario();
-  assert.ok(s.paint().includes('Test reply'));
+  assert.ok(s.paint().includes('Voice reply'));
   await s.input(...open);
   assert.deepEqual(s.events, [['prepare', 'fixture', '1798344000123', 'org.fixture', 'Chat A', 3]]);
+  assert.ok(s.paint().includes('Starting microphone...'));
+  const notify = s.takes[0];
+  notify('listening', 'Moonshine');
+  notify('partial', 'Here');
+  assert.ok(s.paint().includes('Here'));
+  await s.input('click');
+  assert.ok(s.paint().includes('Transcribing...'));
+  await s.input(...send);
+  assert.deepEqual(s.events.map(e => e[0]), ['prepare', 'finish']);
+  notify('final', ' Here in five\nminutes, see you soon! ');
+  notify('final', 'corrupt overwrite');
+  await s.input(...send);
+  assert.equal(s.events.length, 3);
   const preview = s.paint();
-  for (const label of ['Inbox', 'Chat A', text, 'Cancel', 'Send test']) assert.ok(preview.includes(label));
-  await s.input('scroll-down', 'click');
+  for (const label of ['Inbox', 'Chat A', text, 'Cancel', 'Re-record', 'Send']) assert.ok(preview.includes(label), label);
+  await s.input(...send);
   assert.ok(s.paint().includes('Reply submitted'));
   assert.equal(s.layer.outlivesNotification(), true);
   await s.input('click');
-  assert.deepEqual(s.events.slice(1), [['submit', ticket], ['close']]);
+  assert.deepEqual(s.events.slice(3), [['submit', 'review-1'], ['close']]);
+  assert.equal(s.timers.size, 0);
 });
 
-test('Cancel is selected initially and double-tap cancels even with Send test selected', async () => {
+test('double-tap stops capture, drops late callbacks and a canceled review cannot send', async () => {
   const s = scenario({ origin: 'new-notification-modal' });
-  await s.input(...open);
+  await s.input(...open, 'double-click', ...open);
+  s.takes[0]('final', 'too late');
+  await s.dictate();
   s.paint();
-  await s.input('click', ...open);
-  s.paint();
-  await s.input('scroll-down', 'double-click');
-  assert.deepEqual(s.events.map(e => e[0]), ['prepare', 'cancel', 'prepare', 'cancel']);
+  await s.input('scroll-down', 'scroll-down', 'double-click');
+  assert.deepEqual(s.events.map(e => e[0]), ['prepare', 'cancel', 'stop', 'prepare', 'finish', 'stage', 'cancel']);
   assert.equal(s.layer.outlivesNotification(), false);
+  assert.equal(s.timers.size, 0);
 });
 
-test('a rapid confirmation before the first preview paint and then dismissal cannot send', async () => {
+test('Re-record drops the first draft and only the second take can be sent', async () => {
   const s = scenario();
-  await s.input(...open, 'scroll-down', 'click');
-  s.layer.onRemoved();
-  assert.deepEqual(s.events.map(e => e[0]), ['prepare', 'cancel']);
-});
-
-test('a display too small to show the fixed reply cancels it', async () => {
-  const s = scenario({ viewport: bordered(390, 54) });
   await s.input(...open);
-  assert.ok(s.paint().includes('Use a smaller font'));
+  await s.dictate('old');
+  s.paint();
   await s.input('scroll-down', 'click');
-  assert.deepEqual(s.events.map(e => e[0]), ['prepare', 'cancel', 'close']);
+  s.takes[0]('error', 'late failure');
+  await s.dictate('new');
+  const second = s.paint();
+  assert.ok(second.includes('new') && !second.includes('old'));
+  await s.input(...send);
+  assert.deepEqual(s.events.filter(e => ['cancel', 'submit'].includes(e[0])), [['cancel', 'review-1'], ['submit', 'review-2']]);
 });
 
-test('locked and replaced targets give a result without falling back to the original quick action', async () => {
-  const blocked = scenario({ prepare: 'Unlock phone first' });
-  await blocked.input(...open);
-  assert.ok(blocked.paint().includes('Unlock phone first'));
-  assert.equal(blocked.events.length, 1);
-  const stale = scenario({ submit: 'Notification changed', origin: 'notification-tray' });
-  await stale.input(...open);
-  stale.paint();
-  await stale.input('scroll-down', 'click');
-  assert.ok(stale.paint().includes('Notification changed'));
-  assert.deepEqual(stale.events.slice(1), [['submit', ticket]]);
+test('Cancel is the default, including on the final page, and a rapid click cannot skip a page', async () => {
+  const s = scenario();
+  const words = Array.from({ length: 100 }, (_, i) => 'word' + i);
+  await s.input(...open);
+  await s.dictate(words.join(' '));
+  let page = s.paint();
+  const seen = [];
+  for (let i = 0; i < 10; i++) {
+    seen.push(...page.join(' ').match(/word\d+/g));
+    if (page.includes('Send')) break;
+    assert.ok(page.includes('Next page'));
+    await s.input(...send, ...send);
+    assert.equal(s.events.length, 3);
+    page = s.paint();
+  }
+  assert.ok(page.includes('Send') && page.includes('Previous'));
+  assert.deepEqual(seen, words);
+  await s.input('click');
+  assert.deepEqual(s.events.at(-1), ['cancel', 'review-1']);
+});
+
+test('silence and voice errors do not promote a live partial', async () => {
+  for (const error of [false, true]) {
+    const s = scenario();
+    await s.input(...open);
+    const notify = s.takes[0];
+    notify('listening', 'Moonshine');
+    notify('partial', 'do not send');
+    await s.input('click');
+    notify(error ? 'error' : 'final', error ? 'Interrupted' : '  ');
+    assert.ok(s.paint().includes(error ? 'Interrupted' : 'No speech detected'));
+    assert.ok(!s.events.some(e => e[0] === 'stage' || e[0] === 'submit'));
+  }
+});
+
+test('phone dismissal closes a recording or review, and replacement invalidates it', async () => {
+  for (const review of [false, true]) {
+    const s = scenario();
+    await s.input(...open);
+    if (review) await s.dictate();
+    s.state.gone = true;
+    s.paint();
+    s.takes[0]('final', 'late');
+    assert.deepEqual(s.events.at(-1), ['close']);
+    assert.ok(s.events.some(e => e[0] === 'cancel'));
+    assert.equal(s.events.some(e => e[0] === 'stop'), !review);
+    assert.equal(s.layer.replyInProgress(), false);
+  }
+  const s = scenario();
+  await s.input(...open);
+  await s.dictate();
+  s.state.time++;
+  assert.ok(s.paint().includes('Notification changed'));
+  assert.deepEqual(s.events.at(-1), ['cancel', 'review-1']);
+});
+
+test('a review expires after 60 seconds even when Send is highlighted', async () => {
+  const s = scenario();
+  await s.input(...open);
+  await s.dictate();
+  s.paint();
+  await s.input('scroll-down', 'scroll-down');
+  s.timers.get(60_000)();
+  assert.ok(s.paint().includes('Review expired'));
+  await s.input('click');
+  assert.deepEqual(s.events.slice(-2), [['cancel', 'review-1'], ['close']]);
+});
+
+test('microphone, lock and stale failures never fall back to the ordinary notification action', async () => {
+  for (const [step, reason] of [['micError','Microphone busy'], ['prepare','Unlock phone first'], ['stage','Notification changed'], ['submit','Unlock phone first']]) {
+    const s = scenario({ [step]: reason, origin: 'notification-tray' });
+    await s.input(...open);
+    if (s.takes.length) await s.dictate();
+    if (step === 'submit') { s.paint(); await s.input(...send); }
+    assert.ok(s.paint().includes(reason));
+    assert.ok(!s.events.some(e => e[0] === 'ordinary'));
+    assert.equal(s.events.filter(e => e[0] === 'submit').length, step === 'submit' ? 1 : 0);
+  }
+});
+
+test('removal while decoding discards delayed results and a tiny viewport blocks review', async () => {
+  const s = scenario();
+  await s.input(...open);
+  s.takes[0]('listening', 'Whisper');
+  await s.input('click');
+  s.layer.onRemoved();
+  s.takes[0]('final', 'ignore');
+  assert.deepEqual(s.events.map(e => e[0]), ['prepare', 'finish', 'cancel', 'stop']);
+  const tiny = scenario({ viewport: bordered(390, 54) });
+  await tiny.input(...open);
+  await tiny.dictate();
+  assert.ok(tiny.paint().includes('Use a smaller font'));
+  assert.deepEqual(tiny.events.at(-1), ['cancel', 'review-1']);
 });
 
 test('ordinary notification actions retain their original label and index', async () => {
