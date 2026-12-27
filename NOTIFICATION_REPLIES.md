@@ -1,5 +1,50 @@
 # Notification replies for FaceClaw
 
+## BT1 · Bluetooth microphone on P2.2
+
+[Install and test on the G2 and R1](tests/native/BluetoothMicBT1.md) · [BT1 branch](https://github.com/mrchimpy/faceclaw/tree/feature/bluetooth-microphone-bt1) · [Tested P2.2 parent](https://github.com/mrchimpy/faceclaw/commit/2716b5c78d4494269cc5fd01cf7d71eb75df0c93)
+
+**December 27, 2026.** The operator reported that P2.2 continued to work throughout the day. BT1 builds directly on that version. Physical Bluetooth pickup, fallback timing and headset compatibility still need field verification. The P2.2 branch and My Relay are unchanged.
+
+Choose **Settings → Voice → Microphone** on the glasses or **gear → Microphone** under the phone mirror. **Prefer Bluetooth** is the default. **G2 only** skips headset routing. Both controls update one saved Android setting, applied when starting a new voice session. Stop continuous capture before changing the source if you want to test it immediately.
+
+| Use case | BT1 behavior |
+| --- | --- |
+| Native dictation, assistant, AI Chat, Calculator, voice replies | Select once per capture. Show the verified input. Calculator uses a short BT or G2 label. Re-record starts a fresh selection. |
+| Transcribe (one mixed mic), Translate, Teleprompter | Use the common live speech stream. Concurrent clients can share it. Save Recording, if already enabled, follows the selected input. Existing provider choices still apply. |
+| Separate G2 temple feeds, raw Microphones tools and directional data | Keep the G2 path. A headset supplies mono speech without G2 direction data. Select G2 only for directional filtering. |
+| Wake detection, EvenHub apps including My Relay, file replay and phone preview | Retain their existing capture paths. The phone mic remains available in explicit preview mode. A connected G2 voice session never selects it as a fallback. |
+
+### How BT1 selects audio
+
+On Android 12 or later the capture worker considers classic Bluetooth SCO and LE headset communication devices. It prioritizes Android's active headset and then a matched input and output. It can wait for an input exposed only after switching routes. A media-only output is ineligible. A single unambiguous match is required when device addresses are unavailable.
+
+Before reporting **Recording over BT**, the worker discards startup samples and checks the recorder's actual route, active microphones and unsilenced recording configuration. It rechecks those signals around reads. Unverified samples are dropped. Setup has a five-second routing window and a one-second verification window. The audio route is released when capture ends, startup is canceled or verification fails. The phone can temporarily use call-quality audio.
+
+If the headset is absent or cannot be verified, the session starts on G2. If the headset drops mid-take, FaceClaw attempts to switch to the G2 without restarting recognition or extending the original deadline. A short handoff gap is possible. A reconnect waits for a new take. If neither input is available, recording fails. For notification replies, empty or interrupted captures never send.
+
+**P2.2 controls are preserved.** Tap to review early or let one 90-second timer stop recording. Cancel remains the default on an untimed review. Send is explicit, with no extra success screen. Dismissing the source on the phone closes it on the glasses. Only the downloaded on-device speech models can transcribe a notification reply.
+
+### Trial build and verification
+
+| Item | Value |
+| --- | --- |
+| Install identity | FaceClaw BT1, `com.faceclaw.app.bt091t1`, `0.9.1-bt.1`, ARM64, separate trial signing key |
+| APK source | [bdd3e4b](https://github.com/mrchimpy/faceclaw/commit/bdd3e4b9c69965e370b01ed5f1c782e7d91fd79c) · [Android build and signing checks](https://github.com/mrchimpy/faceclaw/actions/runs/52176595834) |
+| Test code | [91ecfc4](https://github.com/mrchimpy/faceclaw/commit/91ecfc42e102920edf583da47b6db21f2e23411f) · Production source matches the APK commit |
+| ZIP contents | `FaceClaw-0.9.1-BT1.zip` contains the signed APK and `FaceClaw-BT1-Test-Protocol.pdf` |
+| ZIP SHA-256 | `ca2ba0570c96c3a56e5e0aad1201d2827a73dcd1527d20dfca29b21519def6ed` |
+| APK SHA-256 | `2e5f3c36b64c1da38f4dbd4370fd2f88647d3e0c682fc2725e88dd1863f38f7f` |
+| Signer SHA-256 | `5b0f0c1bfb7f95e6f50cc964c24ab76fdc53e6ca678b25991dcdc0a8f7e06988` |
+
+The signed APK passed Android package, signature, alignment and native-library checks. Local verification matched the GitHub artifact, APK and signer hashes. The distribution ZIP was compressed separately to include the mobile field guide. Extracting it reproduced the same APK byte for byte.
+
+- [Android host tests](https://github.com/mrchimpy/faceclaw/actions/runs/52177235681) passed 412 of 412. The tests cover Bluetooth pairing and rejection rules, cancellation while connecting, forced G2, no headset, and one final on-device transcript after simulated BT and G2 audio. The fallback test waits for the listening signal because a pending startup can already report an active session.
+- TypeScript and lint on the changed production files passed, along with 205 focused tests. The full JavaScript suite had 1,434 passes, six skips and the same 11 iOS Glanceboard failures as P2.2. Its test harness lacks a mock for `./ring-connection`.
+- Six checks against the JavaScript extracted from the signed APK used simulated Android callbacks for the popup, tray and list with Moonshine and Whisper. In a separate real-time simulation, five takes switched inputs at 61 seconds. A manual stop at 87 seconds and four automatic stops at 90 seconds each produced one stop. A 200-word draft stayed available through 91 seconds of review and six pages. Only the selected test draft reached the mock receiver.
+- The [Android 16 speech check](https://github.com/mrchimpy/faceclaw/actions/runs/52176846140) used an instrumented copy of the APK. Two attempts with no headset returned no phone source and left Android's audio mode unchanged. With the Bluetooth preference enabled, both Moonshine and Whisper recognized a synthetic replay and each produced exactly one final transcript before stop. This checks replay isolation and recognition but cannot establish real headset pickup.
+- The [Android 16 notification check](https://github.com/mrchimpy/faceclaw/actions/runs/52176846154) installed and launched the signed trial beside P2.2. A temporary instrumented copy accepted a final after a 147-second capture window and submitted after another 65 seconds of review. The local fixture received the exact text once. Mark as read stayed separate. Cancellation, removal, a changed notification and duplicate submissions were rejected. No external message was sent.
+
 ## Phase 2.2 · Automatic review at 90 seconds
 
 [Install and test P2.2 on the G2 and R1](tests/native/VoiceReplyP22.md) · [P2.2 branch](https://github.com/mrchimpy/faceclaw/tree/feature/notification-replies-phase2-2) · [P2.1 starting point](https://github.com/mrchimpy/faceclaw/commit/e56f34d06bbb7bdc9eda635c0ac91648dd45d7d4)
@@ -171,7 +216,7 @@ The [Android 16 emulator run](https://github.com/mrchimpy/faceclaw/actions/runs/
 | 2.1 · Reply menus and timing | Preserve the P2 tap gestures. Put Voice reply first and Send one step below Cancel. Allow 60 seconds to record, unlimited review and immediate return after submission. | [Run A–E](tests/native/VoiceReplyP21.md) on the G2 with SMS and Discord. Verify expiry never sends, phone dismissal still closes the draft and there is one delivery per approved reply. |
 | 2.2 · Automatic review | Allow 90 seconds from Listening. Stop and preserve the final transcript for review at the limit. Keep explicit Send and the tested gesture layout. | Overall G2 field pass reported December 27, 2026. [Checks A–E](tests/native/VoiceReplyP22.md) cover the final words, extended review, early finish, cancellation and one delivery per approved reply. |
 | 3 · G2 and R1 controls | Keep the tested tap gestures. Check focus changes and interruptions. | Exercise list, tray, popup, screen changes, app switching and interruptions. No text reaches the wrong window. |
-| 4 · Bluetooth input | Prefer a working headset input, show the active source and fall back to G2 microphones when appropriate. | Verify actual audio source with headset present, absent, removed during capture and reconnected. |
+| 4 · Bluetooth input · BT1 trial | Added the shared Prefer Bluetooth and G2 only controls to native Android G2 speech. P2.2 gestures are unchanged. | [Run BT1 A–F](tests/native/BluetoothMicBT1.md) on hardware to check actual pickup, mid-take fallback, timing, recovery and delivery. |
 | 5 · Compatibility | Test SMS, RCS, Signal, WhatsApp and any other approved apps with inline replies. Exercise grouped threads, profile boundaries, lock policy, reconnect and stale actions. | Record results per app and OS version. Keep unsupported cases explicit. Recheck My Relay background launch and idle behavior. |
 | 6 · Optional assistance | Consider opt-in rewriting of a draft. Keep the original available and require review of any changed text. | Separate decision on privacy and providers. No automatic sending or dependency on a PC for basic replies. |
 
