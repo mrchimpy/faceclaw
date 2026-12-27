@@ -4,6 +4,20 @@ Android trial on `feature/notification-replies-phase1`, based on [the hardware-t
 
 **Phase 1 is ready for device testing.** [Run the G2 and R1 protocol](tests/native/NotificationReplies.md) before extending the reply path.
 
+## Trial build record
+
+| Item | Verified value |
+| --- | --- |
+| Source | [a0d5788](https://github.com/mrchimpy/faceclaw/commit/a0d5788e23fe9691899f333e8f9224582898d403) · [Android build](https://github.com/mrchimpy/faceclaw/actions/runs/52127906554) |
+| Package | `com.faceclaw.app.reply091p1` · `0.9.1-reply.1` · ARM64 |
+| APK | `FaceClaw-0.9.1-Reply-P1.apk` · 102,461,015 bytes |
+| APK SHA-256 | `a745dd7c8d695739bc5c53c3ad2524f8e349a06cc9e40fb214c65ab789b9b8ce` |
+| Trial signing certificate SHA-256 | `b3eb5798b9a67f38ed275d1aaf65d36d134c5076f4a2c79cb89e0b2165e9b9ec` |
+
+TypeScript and changed-file lint passed. All 37 notification-related tests passed, including six new Phase 1 tests. The full test run had 1,404 passes, 6 skips and 11 iOS Glanceboard failures. All 11 also failed on the unchanged 0.9.1 parent because its test harness lacks a stub for `./ring-connection`.
+
+The [Android 16 emulator run](https://github.com/mrchimpy/faceclaw/actions/runs/52129613671) passed. The distributed APK reached onboarding alongside WebView Test. In the instrumented copy, the local receiver got **FaceClaw test reply.** exactly once. The probe checked plain, choice-only and non-message actions, untagged messages, Android's rejection of an immutable action, cancellation, same-key replacement, removal and duplicate attempts. Physical G2/R1 controls, phone lock and expiration, and actual messaging-app delivery still need the device protocol.
+
 ## Roadmap
 
 | Phase | Scope | Evidence needed to finish |

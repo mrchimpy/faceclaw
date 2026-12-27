@@ -16,6 +16,10 @@ Use a second number or an account you control, or a consenting tester. **Send te
 
 Use **Notifications** on the G2 so a timed popup does not interrupt review. Swipe to move, tap to select. Wait for each screen before advancing.
 
+![The review shows Messages, Test conversation and FaceClaw test reply. Cancel is selected above Send test.](ReplyReview.png)
+
+*Example from the Phase 1 renderer with synthetic data, Terminus 16 and a 480 × 168 viewport. The notification title is the posting app's label for the conversation. Check it before choosing Send test.*
+
 | Check | Action | Expected result |
 | --- | --- | --- |
 | A · Detect | Open the incoming notification. Inspect its actions. | **Test reply** appears. A plain **Reply** label alone does not count. No message is sent. |
