@@ -1,6 +1,7 @@
 package com.faceclaw.app
 
 import android.content.Context
+import android.util.Log
 import android.view.View
 import android.webkit.WebView
 
@@ -26,6 +27,18 @@ import android.webkit.WebView
  * actually want; there is no on-phone cost while the app is unseen.
  */
 class FaceclawEvenHubWebView(context: Context) : WebView(context) {
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        // View.dispatchAttachedToWindow skips the initial window visibility
+        // callback for GONE. This happens when a glasses app starts after
+        // the phone activity has stopped. Seed the same state we maintain
+        // below on every such attachment, including activity recreation.
+        if (windowVisibility == View.GONE) {
+            super.onWindowVisibilityChanged(View.VISIBLE)
+            Log.i("FaceclawEvenHubWebView", "Initialized visibility on background attach")
+        }
+    }
 
     override fun onWindowVisibilityChanged(visibility: Int) {
         // Never propagate a hidden window: keep Chromium's page-visibility
