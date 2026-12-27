@@ -74,11 +74,13 @@ public final class AsrProbe extends Instrumentation {
     public void onStart() {
         Bundle result = new Bundle();
         try {
+            Log.i(TAG, "Copying synthetic audio and checked local models");
             File recording = copy("sample.mka");
             String root = "faceclaw-voice-asr/";
             for (String model : getContext().getAssets().list("faceclaw-voice-asr")) {
                 for (String file : getContext().getAssets().list(root + model)) copy(root + model + "/" + file);
             }
+            Log.i(TAG, "Local models ready");
             decode("moonshine", recording);
             decode("whisper", recording);
             result.putString("speech", "OK");

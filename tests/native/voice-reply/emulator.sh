@@ -17,9 +17,22 @@ trap 'rm -f speech.jks' EXIT
 keytool -genkeypair -keystore speech.jks -alias test -keyalg RSA -keysize 2048 -storepass:env PASS -keypass:env PASS -validity 2 -dname 'CN=Disposable speech fixture'
 for apk in FaceClaw-0.9.1-Reply-P2.1.apk aligned.apk; do
     "$tools/apksigner" sign --ks speech.jks --ks-pass env:PASS --out "speech-$apk" "$apk"
-    adb install -g "speech-$apk"
+    # Fully install the large model fixture before the test reads its assets.
+    adb install --no-incremental -g "speech-$apk"
 done
+adb shell wm dismiss-keyguard
+adb shell df -h /data
 adb logcat -c
-trap 'rm -f speech.jks; adb logcat -d -s ReplyAsr:I FaceclawVoice:I AndroidRuntime:E' EXIT
+report_speech_results() {
+    local result=$?
+    rm -f speech.jks
+    adb logcat -d -s ReplyAsr:I FaceclawVoice:I AndroidRuntime:E || true
+    if (( result != 0 )); then
+        adb logcat -d -b crash | tail -120 || true
+        adb logcat -d -s ActivityManager:I libc:E lmkd:I | tail -80 || true
+        adb shell dumpsys activity exit-info com.faceclaw.app.reply091p21 | head -80 || true
+    fi
+}
+trap report_speech_results EXIT
 adb shell am instrument -w org.faceclaw.asrprobe/.AsrProbe | tee asr.log
 grep -q 'speech=OK' asr.log
