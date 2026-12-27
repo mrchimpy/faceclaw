@@ -1,0 +1,88 @@
+name: EvenHub Android background launch
+on:
+  push:
+    branches: [fix/evenhub-background-launch]
+    paths:
+      - 'App_Resources/Android/src/main/java/com/faceclaw/app/FaceclawEvenHub*.kt'
+      - 'tests/native/BackgroundLaunchProbe.kt'
+      - '.github/workflows/webview-background.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Compile the production WebView, host and profile in an isolated probe
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/probe"
+          mkdir -p "$work/src/main/java"
+          cp App_Resources/Android/src/main/java/com/faceclaw/app/FaceclawEvenHub{WebView,WebViewHost,Profile}.kt tests/native/BackgroundLaunchProbe.kt "$work/src/main/java/"
+          echo "android.useAndroidX=true" > "$work/gradle.properties"
+          cat > "$work/settings.gradle" <<'GRADLE'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = 'probe'
+          GRADLE
+          cat > "$work/build.gradle" <<'GRADLE'
+          plugins {
+            id 'com.android.application' version '8.13.2'
+            id 'org.jetbrains.kotlin.android' version '2.1.10'
+          }
+          android {
+            namespace 'com.faceclaw.webviewprobe'
+            compileSdk 36
+            defaultConfig { minSdk 26; targetSdk 36 }
+            compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+            kotlinOptions { jvmTarget = '17' }
+          }
+          dependencies {
+            implementation 'androidx.core:core:1.15.0'
+            implementation 'androidx.webkit:webkit:1.12.1'
+          }
+          GRADLE
+          cat > "$work/src/main/AndroidManifest.xml" <<'XML'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET"/>
+            <application android:usesCleartextTraffic="true">
+              <activity android:name=".ProbeActivity" android:exported="true"/>
+            </application>
+            <instrumentation android:name=".BackgroundLaunchProbe" android:targetPackage="com.faceclaw.webviewprobe"/>
+          </manifest>
+          XML
+          ./wear/gradlew -p "$work" --no-daemon assembleDebug
+      - name: Prepare a loopback echo server and the emulator
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+          sudo chown "$(id -u):$(id -g)" /dev/kvm
+          cat > "$RUNNER_TEMP/test.sh" <<'SCRIPT'
+          set -euo pipefail
+          node -e "const s=new (require('ws').Server)({host:'127.0.0.1',port:18777}); s.on('connection',w=>w.on('message',m=>w.send(m.toString())))" &
+          echo_pid=$!
+          trap 'kill "$echo_pid" || true' EXIT
+          adb reverse tcp:18777 tcp:18777
+          adb install -r -t "$RUNNER_TEMP/probe/build/outputs/apk/debug/probe-debug.apk"
+          adb shell dumpsys webviewupdate | head -20 || true
+          timeout 180 adb shell am instrument -w com.faceclaw.webviewprobe/.BackgroundLaunchProbe | tee "$RUNNER_TEMP/result.txt" || true
+          adb logcat -d -s LaunchProbe:I FaceclawEvenHubWebView:I AndroidRuntime:E chromium:W
+          grep -F 'probe=PASS' "$RUNNER_TEMP/result.txt"
+          SCRIPT
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: bash "$RUNNER_TEMP/test.sh"
