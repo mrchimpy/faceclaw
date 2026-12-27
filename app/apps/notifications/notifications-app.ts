@@ -31,6 +31,11 @@ export function createNotificationsAppWindow(
     })) created.requestRender();
   };
   const created = createInProcessWindow({
+    // Recording and review both need time with no gestures. Explicit sleep,
+    // loss of focus and notification removal still discard the draft.
+    keepsScreenOn: (): boolean => created.stack.topMatches(
+      (layer) => layer instanceof SingleNotificationLayer && layer.replyInProgress(),
+    ),
     onAppMenuOpened: cancelReply,
     onSystemMenuOpened: cancelReply,
     setScreenOn: (on) => { if (!on) cancelReply(); },

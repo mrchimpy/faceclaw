@@ -519,5 +519,6 @@ function normalizeAction(value: any): AndroidNotificationAction | null {
     title,
     enabled: Boolean(value.enabled),
     voiceReply: value.voiceReply === true,
+    markAsRead: value.markAsRead === true,
   };
 }

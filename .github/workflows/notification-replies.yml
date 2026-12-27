@@ -1,7 +1,7 @@
-name: FaceClaw 0.9.1 notification replies - Phase 2
+name: FaceClaw 0.9.1 notification replies - Phase 2.1
 on:
   push:
-    branches: [feature/notification-replies-phase2]
+    branches: [feature/notification-replies-phase2-1]
     paths:
       - 'App_Resources/Android/**'
       - 'app/**'
@@ -58,29 +58,29 @@ jobs:
           cat >> App_Resources/Android/app.gradle <<'GRADLE'
 
           android.buildTypes.release {
-            applicationIdSuffix ".reply091p2"
-            versionNameSuffix "-reply.2"
+            applicationIdSuffix ".reply091p21"
+            versionNameSuffix "-reply.2.1"
           }
           GRADLE
-          sed -i 's/>Faceclaw</>FaceClaw Reply P2</g' App_Resources/Android/src/main/res/values/strings.xml
+          sed -i 's/>Faceclaw</>FaceClaw Reply P2.1</g' App_Resources/Android/src/main/res/values/strings.xml
           export PASS="$(openssl rand -hex 24)"
           echo "::add-mask::$PASS"
           key="$RUNNER_TEMP/trial.jks"
           trap 'rm -f "$key"' EXIT
           keytool -genkeypair -keystore "$key" -storetype JKS -alias trial -keyalg RSA -keysize 3072 \
-            -storepass:env PASS -keypass:env PASS -validity 3650 -dname 'CN=FaceClaw Reply Phase 2 Trial'
+            -storepass:env PASS -keypass:env PASS -validity 3650 -dname 'CN=FaceClaw Reply Phase 2.1 Trial'
           ns build android --release --key-store-path "$key" --key-store-password "$PASS" \
-            --key-store-alias trial --key-store-alias-password "$PASS" --copy-to "$RUNNER_TEMP/FaceClaw-0.9.1-Reply-P2.apk"
+            --key-store-alias trial --key-store-alias-password "$PASS" --copy-to "$RUNNER_TEMP/FaceClaw-0.9.1-Reply-P2.1.apk"
       - name: Check install identity, signer, alignment and native libraries
         run: |
           set -euo pipefail
-          apk="$RUNNER_TEMP/FaceClaw-0.9.1-Reply-P2.apk"
+          apk="$RUNNER_TEMP/FaceClaw-0.9.1-Reply-P2.1.apk"
           tools="$ANDROID_HOME/build-tools/36.0.0"
           "$tools/apksigner" verify --verbose --print-certs "$apk"
           "$tools/zipalign" -c 4 "$apk"
           "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/badging.txt"
-          grep "^package: name='com.faceclaw.app.reply091p2'" "$RUNNER_TEMP/badging.txt"
-          grep "^application-label:'FaceClaw Reply P2'" "$RUNNER_TEMP/badging.txt"
+          grep "^package: name='com.faceclaw.app.reply091p21'" "$RUNNER_TEMP/badging.txt"
+          grep "^application-label:'FaceClaw Reply P2.1'" "$RUNNER_TEMP/badging.txt"
           grep "^native-code:.*arm64-v8a" "$RUNNER_TEMP/badging.txt"
           unzip -Z1 "$apk" > "$RUNNER_TEMP/files.txt"
           for lib in libNativeScript.so libfaceclaw_lc3.so libfaceclaw_llama.so libsherpa-onnx-jni.so libonnxruntime.so; do
@@ -89,8 +89,8 @@ jobs:
           sha256sum "$apk"
       - uses: actions/upload-artifact@v4
         with:
-          name: FaceClaw-0.9.1-Reply-P2
-          path: ${{ runner.temp }}/FaceClaw-0.9.1-Reply-P2.apk
+          name: FaceClaw-0.9.1-Reply-P2.1
+          path: ${{ runner.temp }}/FaceClaw-0.9.1-Reply-P2.1.apk
           if-no-files-found: error
           retention-days: 14
           compression-level: 0

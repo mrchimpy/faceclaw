@@ -6,7 +6,8 @@ export type ReplyEvent = { kind: "listening" | "partial" | "final" | "error"; te
 export type ReplyMic = { finish(): void; cancel(): void };
 type Notify = (event: ReplyEvent) => void;
 const MIC_OWNER = "notification-reply";
-const MAX_TAKE_MS = 45_000;
+const START_TIMEOUT_MS = 45_000;
+const MAX_TAKE_MS = 60_000;
 const STOP_TIMEOUT_MS = 12_000;
 
 /**
@@ -34,6 +35,7 @@ export class ReplyDictation {
     let finalText = "";
     let failure = "";
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let started = false;
     const offTranscript = bridge.onTranscript(({ text, isFinal }) => {
       if (canceled) return;
       // Native finals replace the whole utterance. Never promote a live preview.
@@ -42,8 +44,18 @@ export class ReplyDictation {
     });
     const offStatus = bridge.onStatus(({ status, listening }) => {
       if (canceled) return;
-      if (listening && !stopping) notify({ kind: "listening", text: model });
-      else if (status.startsWith("Ignored")) failure = "Voice did not match";
+      if (listening && !stopping && !started) {
+        // One full minute of live input. Loading the local model and decoding
+        // the final transcript each have their own, separate timeout.
+        started = true;
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          if (stopping) return;
+          cancel();
+          notify({ kind: "error", text: "Recording expired" });
+        }, MAX_TAKE_MS);
+        notify({ kind: "listening", text: model });
+      } else if (status.startsWith("Ignored")) failure = "Voice did not match";
       else if (/failed|could not|needs an active|not downloaded/i.test(status)) failure = "Voice input unavailable";
     });
     const release = () => {
@@ -82,6 +94,11 @@ export class ReplyDictation {
     };
     this.interrupt = interrupt;
     voiceActivity.setActive(true, MIC_OWNER);
+    timer = setTimeout(() => {
+      if (started || stopping) return;
+      cancel();
+      notify({ kind: "error", text: "Microphone start timed out" });
+    }, START_TIMEOUT_MS);
     try {
       bridge.startPushToTalk({
         communicator: options.communicator, usePhoneMic: options.usePhoneMic,
@@ -94,10 +111,6 @@ export class ReplyDictation {
       try { bridge.stop(); } finally { release(); }
       return "Cannot start microphone";
     }
-    timer = setTimeout(() => {
-      cancel();
-      notify({ kind: "error", text: "Recording expired" });
-    }, MAX_TAKE_MS);
     // onStopped is posted after the final transcript, even on native startup failure.
     void bridge.nativeCompletion().then(() => {
       if (this.interrupt !== interrupt) return;

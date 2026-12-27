@@ -242,7 +242,6 @@ type ReplyDraft = {
   ticket: string;
   phase: "starting" | "listening" | "finishing" | "review";
   mic?: ReplyMic;
-  expiry?: ReturnType<typeof setTimeout>;
   text: string;
   model: string;
   page: number;
@@ -259,12 +258,13 @@ type ReviewAction = "Cancel" | "Re-record" | "Next page" | "Previous" | "Send";
 export class SingleNotificationLayer implements Layer {
   /** The action column; its items are rebuilt from the live notification on every paint and input. */
   private readonly detailMenu = createNotificationActionMenu<DetailMenuItem>(
-    (item) => item.kind === "disable-source" || (item.kind === "action" && !!item.action.voiceReply),
+    (item) => item.kind === "disable-source" || (item.kind === "action" && (!!item.action.voiceReply || !!item.action.markAsRead)),
   );
   private confirmation: { source: AndroidNotification; menu: Menu<ConfirmationItem> } | null = null;
   private readonly replyMenu = createNotificationActionMenu<{ label: ReviewAction }>(() => true);
   private reply: ReplyDraft | null = null;
   private replyStatus = "";
+  private detailRevision = "";
   // The last paint, which a tray-hosted layer repeats once its notification
   // is gone, until the tray swaps in a neighbour's (see closeUnavailableNotification).
   private lastImage: GrayImage | null = null;
@@ -286,13 +286,23 @@ export class SingleNotificationLayer implements Layer {
     this.reply = null;
     this.replyStatus = status;
     if (!draft) return;
-    clearTimeout(draft.expiry);
     cancelVoiceReply(draft.ticket);
     draft.mic?.cancel();
     this.detailMenu.setItems(this.detailMenu.items, 0);
   }
 
   onRemoved(): void { this.cancelReply(); }
+
+  // A same-key update may reorder actions or remove Mark as read. Never
+  // transfer a pending tap to a different action at the same row number.
+  private updateDetailMenu(notification: AndroidNotification): boolean {
+    const items = buildDetailMenu(notification, this.options.origin);
+    const revision = JSON.stringify([notification.postTime, items]);
+    const changed = !!this.detailRevision && revision !== this.detailRevision;
+    this.detailRevision = revision;
+    this.detailMenu.setItems(items, changed ? 0 : undefined);
+    return changed;
+  }
 
   paint(ctx: LayerContext, paintBelow: PaintBelow): GrayImage {
     if (this.replyStatus) return this.paintReply(ctx);
@@ -313,7 +323,7 @@ export class SingleNotificationLayer implements Layer {
       return this.paintReply(ctx);
     }
 
-    this.detailMenu.setItems(buildDetailMenu(notification, this.options.origin));
+    this.updateDetailMenu(notification);
     const layout = notificationDetailLayout(viewport);
     drawDetailContent(image, font, notification, iconForNotification(notification.key), layout);
     this.detailMenu.paint(image, layout.menuBox, ctx.stack.isFocused());
@@ -346,8 +356,12 @@ export class SingleNotificationLayer implements Layer {
             draft.painted = false;
           } else if (action === "Send") {
             this.reply = null;
-            clearTimeout(draft.expiry);
-            this.replyStatus = submitVoiceReply(draft.ticket);
+            const result = submitVoiceReply(draft.ticket);
+            if (result === "Reply submitted") {
+              this.close(ctx, !readActiveNotifications(ALL_NOTIFICATIONS).some((n) => n.key === this.notificationKey));
+            } else {
+              this.replyStatus = result;
+            }
           } else {
             this.cancelReply();
             if (action === "Re-record") this.beginReply(draft.source, draft.index, ctx);
@@ -368,7 +382,7 @@ export class SingleNotificationLayer implements Layer {
       this.closeUnavailableNotification(ctx);
       return;
     }
-    this.detailMenu.setItems(buildDetailMenu(notification, this.options.origin));
+    if (this.updateDetailMenu(notification) && event.type === "click") return;
 
     if (event.type === "double-click") {
       this.close(ctx);
@@ -450,11 +464,6 @@ export class SingleNotificationLayer implements Layer {
           draft.phase = "review";
           draft.ticket = review.ticket;
           draft.text = review.text;
-          draft.expiry = setTimeout(() => {
-            if (this.reply !== draft) return;
-            this.cancelReply("Review expired");
-            ctx.actions.requestRender();
-          }, 60_000);
         }
       }
       ctx.actions.requestRender();
@@ -505,7 +514,7 @@ export class SingleNotificationLayer implements Layer {
         lines.slice(first, first + perPage).forEach((part, i) => line(part, i + 2));
         // All pages must be visited in order. Each new page starts on Cancel.
         if (!draft.painted) {
-          const labels: ReviewAction[] = ["Cancel", "Re-record", draft.page + 1 < pages ? "Next page" : "Send"];
+          const labels: ReviewAction[] = ["Cancel", draft.page + 1 < pages ? "Next page" : "Send", "Re-record"];
           if (draft.page > 0) labels.push("Previous");
           this.replyMenu.setItems(labels.map((label) => ({ label })), 0);
         }
@@ -838,11 +847,21 @@ export function createNotificationActionMenu<T extends { label: string }>(wraps:
 }
 
 function buildDetailMenu(notification: AndroidNotification, origin: SingleNotificationLayerOrigin): DetailMenuItem[] {
+  const reply = notification.actions.find((action) => action.voiceReply && action.enabled);
+  if (reply) {
+    // Display only the messaging shortcuts on replyable posts. Keep Android's
+    // original action indices, even when the source put Mark as read first.
+    const read = notification.actions.find((action) => action.markAsRead && action.enabled && !action.voiceReply);
+    const items: DetailMenuItem[] = [{ kind: "action", label: "Voice reply", action: reply }];
+    if (read) items.push({ kind: "action", label: "Mark as read", action: read });
+    items.push({ kind: "back", label: "Back" }, { kind: "dismiss", label: "Dismiss" });
+    return items;
+  }
   return [
     { kind: "back", label: "Back" },
     ...notification.actions.map((action): DetailMenuItem => ({
       kind: "action",
-      label: action.voiceReply ? "Voice reply" : action.enabled ? action.title : `${action.title} (unavailable)`,
+      label: action.enabled ? action.title : `${action.title} (unavailable)`,
       action,
     })),
     { kind: "dismiss", label: notification.dismissLabel || "Dismiss" },

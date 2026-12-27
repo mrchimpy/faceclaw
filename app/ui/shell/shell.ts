@@ -896,10 +896,13 @@ class Shell {
     // ring. An in-flight assistant turn suspends it for the same reason (a
     // tool loop can run for a while with no input); once the turn ends and
     // the Done/Follow-up menu is showing, the normal idle timeout resumes.
-    // A foreground window that is playing video holds it off the same way.
+    // A notification popup has its own layer stack, so its pending review
+    // cannot rely on the foreground window's keepsScreenOn hook.
+    const popup = this.notificationModals.activeModal();
+    const reviewingPopup = popup?.content?.replyInProgress() && this.stack.topMatches((layer) => layer === popup.modal);
     const foreground = this.foregroundWindow();
     if (this.activeVoiceLayer || this.activeKeyboardLayer || this.assistantSession?.isTurnActive() ||
-        this.config.actions.isReplyRecording?.() || foreground?.isVoiceCapturing?.() || foreground?.keepsScreenOn?.()) {
+        reviewingPopup || this.config.actions.isReplyRecording?.() || foreground?.isVoiceCapturing?.() || foreground?.keepsScreenOn?.()) {
       this.lastInputAtMs = nowMs;
       return false;
     }

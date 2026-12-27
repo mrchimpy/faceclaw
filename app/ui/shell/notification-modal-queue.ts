@@ -85,6 +85,9 @@ export class NotificationModalQueue<M> {
     return this.current?.notificationKey === notificationKey ? this.current.modal : null;
   }
 
+  /** The displayed popup, excluding queued notifications. */
+  activeModal(): M | undefined { return this.current?.modal; }
+
   /** Notifications waiting behind the open modal (for diagnostics and tests). */
   queuedKeys(): string[] {
     return this.queued.map((entry) => entry.notificationKey);

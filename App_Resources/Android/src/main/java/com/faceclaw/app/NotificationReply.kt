@@ -19,7 +19,9 @@ import java.util.UUID
 internal object NotificationReply {
     private const val MAX_LENGTH = 2000
     private val handler = Handler(Looper.getMainLooper())
-    private const val REVIEW_MS = 60_000L
+    // Abandoned capture cleanup only. Allow model startup (45 s), a full
+    // minute of audio and decoder shutdown (12 s). Reviews have no deadline.
+    private const val CAPTURE_MS = 120_000L
     private const val STALE = "Notification changed"
     private const val LOCKED = "Unlock phone first"
     private const val ALREADY = "Already attempted"
@@ -30,7 +32,7 @@ internal object NotificationReply {
         val shortcut: String?, val index: Int, val label: String, val resultKey: String,
         val intent: PendingIntent
     )
-    private data class Review(val ticket: String, val target: Target, val deadline: Long, val text: String? = null)
+    private data class Review(val ticket: String, val target: Target, val captureDeadline: Long?, val text: String?)
     private var review: Review? = null
     // Keep an attempt until the post changes or disappears. Never automatically retry.
     private val attempted = mutableMapOf<String, Long>()
@@ -72,12 +74,13 @@ internal object NotificationReply {
         return guard.isDeviceLocked || guard.isKeyguardLocked
     }
 
-    // Only the unguessable ID is captured by the expiry task. Clearing a draft
-    // never keeps a copy of its contents alive until a later timer fires.
+    // The watchdog covers microphone startup and finalization only. Staging
+    // rotates the ticket, so an old watchdog can never clear a visible draft.
     private fun remember(target: Target, text: String? = null): String {
         val ticket = UUID.randomUUID().toString()
-        review = Review(ticket, target, SystemClock.elapsedRealtime() + REVIEW_MS, text)
-        handler.postDelayed({ cancel(ticket) }, REVIEW_MS)
+        val captureDeadline = if (text == null) SystemClock.elapsedRealtime() + CAPTURE_MS else null
+        review = Review(ticket, target, captureDeadline, text)
+        if (captureDeadline != null) handler.postDelayed({ cancel(ticket) }, CAPTURE_MS)
         return JSONObject().put("ticket", ticket).put("text", text ?: "").toString()
     }
 
@@ -104,7 +107,8 @@ internal object NotificationReply {
         val capture = review?.takeIf { it.ticket == ticket && it.text == null } ?: return STALE
         review = null
         return try {
-            if (service == null || SystemClock.elapsedRealtime() >= capture.deadline) return STALE
+            val deadline = capture.captureDeadline ?: return STALE
+            if (service == null || SystemClock.elapsedRealtime() >= deadline) return STALE
             if (locked(service)) return LOCKED
             val sbn = service.replySource(capture.target.key) ?: return STALE
             if (target(sbn, capture.target.index)?.first != capture.target) return STALE
@@ -125,7 +129,6 @@ internal object NotificationReply {
         val original = current.target
         return try {
             if (service == null) return STALE
-            if (SystemClock.elapsedRealtime() >= current.deadline) return "Review expired"
             val sbn = service.replySource(original.key) ?: return STALE
             val (live, field) = target(sbn, original.index) ?: return STALE
             if (live != original) return STALE

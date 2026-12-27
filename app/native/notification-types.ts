@@ -8,7 +8,7 @@
  */
 export const NOTIFICATION_ICON_SIZE = 25;
 
-export type AndroidNotificationAction = { index: number; title: string; enabled: boolean; voiceReply?: boolean };
+export type AndroidNotificationAction = { index: number; title: string; enabled: boolean; voiceReply?: boolean; markAsRead?: boolean };
 export type VoiceReplyReview = { ticket: string; text: string };
 export type AndroidNotification = {
   key: string; packageName: string; appName: string; title: string; text: string;

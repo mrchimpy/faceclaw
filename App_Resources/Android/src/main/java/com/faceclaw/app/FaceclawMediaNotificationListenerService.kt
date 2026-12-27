@@ -876,6 +876,12 @@ class FaceclawMediaNotificationListenerService : NotificationListenerService() {
                     actionJson.put("enabled", action.actionIntent != null)
                     if (NotificationReply.input(statusBarNotification, action) != null && out.optString("title").isNotBlank()) {
                         actionJson.put("voiceReply", true)
+                    } else if (action.actionIntent != null && action.remoteInputs.isNullOrEmpty() &&
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+                        (action.semanticAction == Notification.Action.SEMANTIC_ACTION_MARK_AS_READ ||
+                            (action.semanticAction == Notification.Action.SEMANTIC_ACTION_NONE &&
+                                title.trim().replace(Regex("""\s+"""), " ").lowercase() in setOf("mark as read", "mark read")))) {
+                        actionJson.put("markAsRead", true)
                     }
                     actionsJson.put(actionJson)
                 }
