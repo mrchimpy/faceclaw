@@ -101,6 +101,8 @@ export class CalculatorLayer implements Layer {
   private foreground = true;
   private continuousActive = false;
   private unsubscribeTranscript: (() => void) | null = null;
+  private unsubscribeStatus: (() => void) | null = null;
+  private inputLabel = "";
   private lastDeepAnswer: MathBranchOutcome | null = null;
 
   constructor(
@@ -110,7 +112,13 @@ export class CalculatorLayer implements Layer {
   ) {
     this.coordinator.setUsesDegrees(calculatorDegreesSetting.get());
     this.coordinator.onChanged = () => this.handleCoordinatorChanged();
-    if (!this.textInput) this.unsubscribeTranscript = voiceControlBridge.onTranscript((event) => this.onTranscript(event));
+    if (!this.textInput) {
+      this.unsubscribeTranscript = voiceControlBridge.onTranscript((event) => this.onTranscript(event));
+      this.unsubscribeStatus = voiceControlBridge.onStatus(({ input }) => {
+        this.inputLabel = input ?? "";
+        if (this.dictating || (this.foreground && this.continuousActive)) this.requestRender();
+      });
+    }
   }
 
   private get mode(): CalculatorMode {
@@ -128,6 +136,8 @@ export class CalculatorLayer implements Layer {
     this.stopListening();
     this.unsubscribeTranscript?.();
     this.unsubscribeTranscript = null;
+    this.unsubscribeStatus?.();
+    this.unsubscribeStatus = null;
     this.coordinator.onChanged = null;
   }
 
@@ -451,8 +461,8 @@ export class CalculatorLayer implements Layer {
 
     const chips: string[] = [];
     if (calculatorDegreesSetting.get()) chips.push("deg");
-    if (this.dictating) chips.push("listening…");
-    else if (this.continuousActive && this.foreground) chips.push("mic on");
+    if (this.dictating) chips.push(this.inputLabel || "listening…");
+    else if (this.continuousActive && this.foreground) chips.push(this.inputLabel || "mic on");
     if (chips.length > 0) {
       const text = chips.join(" · ");
       image.drawText(font, column.x + column.width - font.measureText(text), y, text, this.dictating ? 220 : 110);

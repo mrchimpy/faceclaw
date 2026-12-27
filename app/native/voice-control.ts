@@ -10,6 +10,8 @@ import { pcmLevel } from "../util/audio-level";
 declare const com: any;
 
 export type VoiceControlState = {
+  /** Resolved live input. The preference alone never supplies this label. */
+  input?: "BT" | "G2" | "Phone";
   /** One-line state of the capture: progress, "Listening...", or an error. */
   status: string;
   /**
@@ -52,6 +54,7 @@ export type PushToTalkOptions = {
    * (providers, endpointing, verification) works the same on either source.
    */
   usePhoneMic?: boolean;
+  microphone?: "bluetooth" | "g2";
   provider: VoiceProviderKind;
   elevenLabsApiKey: string;
   openAiApiKey: string;
@@ -153,6 +156,7 @@ export class FaceclawVoiceControlBridge {
   private controller: any = null;
   private listenerProxy: any = null;
   private status = "Voice control stopped.";
+  private activeInput: VoiceControlState["input"];
   private listening = false;
   private detail = "";
   private started = false;
@@ -411,7 +415,8 @@ export class FaceclawVoiceControlBridge {
     return {
       recording: this.recordingName,
       startedAt: new Date().toISOString(),
-      source: options?.usePhoneMic ? "phone" : "glasses",
+      source: options?.usePhoneMic ? "phone" : this.activeInput === "BT" ? "bluetooth"
+        : options?.microphone === "bluetooth" && !this.activeInput ? "pending" : "glasses",
       micArray: Boolean(options?.micArray) && !options?.usePhoneMic,
       transcription: { provider: options?.provider ?? "", language: options?.language ?? "" },
       processing: {
@@ -485,6 +490,8 @@ export class FaceclawVoiceControlBridge {
     // The raw tap is strictly the G2 stream; clear any phone-mic flag a
     // preview-mode capture may have left on the shared controller.
     this.controller?.setUsePhoneMic(false);
+    this.controller?.setPreferBluetooth(false);
+    this.activeInput = undefined;
     this.controller?.setEndpointing(false);
     this.controller?.setMicArray(null);
     this.controller?.setReplay(null, 0);
@@ -534,6 +541,7 @@ export class FaceclawVoiceControlBridge {
     if (this.started) this.teardownCapture();
     this.streamProvider = streamKey(options);
     this.streamOptions = options;
+    this.activeInput = undefined;
     this.ensureController();
     this.syncRecordingEnabled();
     // A recording under way carries on into this capture: note what changed.
@@ -546,6 +554,7 @@ export class FaceclawVoiceControlBridge {
     }
     this.controller?.setCommunicator(options.communicator);
     this.controller?.setUsePhoneMic(Boolean(options.usePhoneMic));
+    this.controller?.setPreferBluetooth(wantsBluetooth(options));
     this.controller?.setMicArray(
       options.micArray && !options.usePhoneMic && !options.replay ? toJavaBytes(options.micArray.configure) : null,
     );
@@ -605,7 +614,11 @@ export class FaceclawVoiceControlBridge {
     return createCloudSttClient(options, {
       onTranscript: (event: CloudSttTranscriptEvent) =>
         this.emitTranscript(event.text, event.isFinal, event),
-      onStatus: (status: string) => this.setStatus(status),
+      onStatus: (status: string) => {
+        // A remote provider connecting does not establish a microphone route.
+        if (status.startsWith("Listening") && this.streamOptions?.microphone && !this.activeInput) return;
+        this.setStatus(status);
+      },
       onError: (message: string) => this.setStatus(message),
     }, () => this.captureHolders.has("continuous"));
   }
@@ -632,6 +645,7 @@ export class FaceclawVoiceControlBridge {
     // decode/PCM; then commit so the provider finalizes the transcript.
     this.controller?.stop();
     this.started = false;
+    this.activeInput = undefined;
     if (commit) {
       this.cloudClient?.finish();
     } else {
@@ -719,6 +733,7 @@ export class FaceclawVoiceControlBridge {
   /** Stop the native capture and any cloud client; leaves holders alone. */
   private teardownCapture(): void {
     this.rawActive = false;
+    this.activeInput = undefined;
     this.streamProvider = null;
     this.streamOptions = null;
     if (global.isAndroid) {
@@ -741,7 +756,24 @@ export class FaceclawVoiceControlBridge {
         // The raw tap runs silently; its "Listening (cloud)..." chatter must
         // not surface on the glasses voice status.
         if (this.rawActive) return;
-        this.setStatus(String(status));
+        const message = String(status);
+        const options = this.streamOptions;
+        if (message.startsWith("Listening") && !options?.replay) {
+          if (!this.started) return;
+          const previous = this.activeInput;
+          this.activeInput = message === "Listening (BT)..." ? "BT" : options?.usePhoneMic ? "Phone"
+            : options?.microphone || options?.micArray ? "G2" : undefined;
+          if (this.recordingOpen && this.activeInput && this.activeInput !== previous) {
+            try {
+              this.controller?.noteRecordingEvent(JSON.stringify({ event: "input", ...this.describeCapture() }));
+            } catch (error) {
+              console.warn(`Voice: recording input event failed: ${error}`);
+            }
+          }
+        } else if (message === "Switching to G2...") {
+          this.activeInput = undefined;
+        }
+        this.setStatus(message);
       },
       onTranscript: (text: string, isFinal: boolean) => {
         this.emitTranscript(String(text), Boolean(isFinal));
@@ -814,6 +846,7 @@ export class FaceclawVoiceControlBridge {
     // Every "audio is flowing" report — from the Java controller and from the
     // cloud providers — is phrased "Listening..." / "Listening (X)...".
     this.listening = status.startsWith("Listening");
+    if (this.listening && this.activeInput) this.status = `Recording over ${this.activeInput}...`;
     const state = this.state();
     for (const listener of this.statusListeners) {
       listener(state);
@@ -821,7 +854,8 @@ export class FaceclawVoiceControlBridge {
   }
 
   private state(): VoiceControlState {
-    return { status: this.status, listening: this.listening, detail: this.detail };
+    return { status: this.status, listening: this.listening, detail: this.detail,
+      input: this.listening ? this.activeInput : undefined };
   }
 }
 
@@ -836,8 +870,13 @@ function streamKey(options: PushToTalkOptions): string {
     ? `replay:${options.replay.path}`
     : options.micArray && !options.usePhoneMic
       ? `array:${Array.from(options.micArray.configure).join(",")}`
-      : "mixed";
+      : options.usePhoneMic ? "phone" : wantsBluetooth(options) ? "prefer-bt" : "mixed";
   return `${transcriptionKey(options)}|${source}`;
+}
+
+function wantsBluetooth(options: PushToTalkOptions): boolean {
+  return options.microphone === "bluetooth" && !!options.communicator &&
+    !options.usePhoneMic && !options.replay && !options.micArray;
 }
 
 function toJavaFloats(values: Float32Array): any {

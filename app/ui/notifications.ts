@@ -244,6 +244,8 @@ type ReplyDraft = {
   mic?: ReplyMic;
   text: string;
   model: string;
+  input?: string;
+  switching?: boolean;
   page: number;
   layout?: string;
   painted: boolean;
@@ -449,9 +451,13 @@ export class SingleNotificationLayer implements Layer {
       if (this.reply !== draft || draft.phase === "review") return;
       if (event.kind === "error") {
         this.cancelReply(event.text);
-      } else if (event.kind === "listening" && draft.phase === "starting") {
+      } else if (event.kind === "listening" && (draft.phase === "starting" || draft.phase === "listening")) {
         draft.phase = "listening";
         draft.model = event.text;
+        draft.input = event.input;
+        draft.switching = false;
+      } else if (event.kind === "switching" && draft.phase === "listening") {
+        draft.switching = true;
       } else if (event.kind === "partial" && draft.phase === "listening") {
         draft.text = event.text;
       } else if (event.kind === "finishing" && draft.phase === "listening") {
@@ -491,7 +497,9 @@ export class SingleNotificationLayer implements Layer {
       } else if (draft.phase !== "review") {
         line(clean((appName || packageName) + " / " + title, width), 0, 175);
         const listening = draft.phase === "listening";
-        line(clean(listening ? "Listening (" + draft.model + ")" :
+        const source = draft.switching ? "Switching to G2..." : draft.input
+          ? `Recording over ${draft.input} · ${draft.model}` : "Listening (" + draft.model + ")";
+        line(clean(listening ? source :
           draft.phase === "starting" ? "Starting microphone..." : "Transcribing...", width), 1);
         const tips = wrapText(font, listening ? "Tap to review. Double-tap to cancel." : "Double-tap to cancel.", width);
         const room = Math.max(0, rows - 2 - tips.length);

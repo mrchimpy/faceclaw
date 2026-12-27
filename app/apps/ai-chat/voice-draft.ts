@@ -37,7 +37,7 @@ export class VoiceDraft {
       if (generation !== this.generation) return;
       if (!ready) { this.cancel("Microphone unavailable"); return; }
       this.phase = "listening";
-      this.status = "Listening... release to send";
+      this.status = "Preparing microphone... hold to speak";
       this.ownsVoiceActivity = true;
       voiceActivity.setActive(true, "voice-draft");
       this.unsubscribe.push(voiceControlBridge.onTranscript((event) => {
@@ -53,10 +53,16 @@ export class VoiceDraft {
       }));
       // onStatus immediately replays the previous capture's status.
       let subscribed = false;
-      this.unsubscribe.push(voiceControlBridge.onStatus(({ status }) => {
+      this.unsubscribe.push(voiceControlBridge.onStatus(({ status, listening, input }) => {
         if (!subscribed) return;
         if (generation !== this.generation || !this.active) return;
         if (/ignored|failed|error|denied/i.test(status)) this.cancel(status);
+        else if (this.phase === "listening" && (listening || status === "Switching to G2...")) {
+          this.status = listening
+            ? (input ? `Recording over ${input} · release to send` : "Listening... release to send")
+            : status;
+          this.changed();
+        }
       }));
       subscribed = true;
       if (generation !== this.generation) return;

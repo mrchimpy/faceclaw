@@ -85,7 +85,7 @@ interface MicArrayLink {
     fun sendControl(record: ByteArray, label: String, rightTemple: Boolean, leftTemple: Boolean): Boolean
 }
 
-/** The phone's own microphone delivering 16 kHz mono PCM16 in blocking reads. */
+/** A phone or verified headset microphone delivering 16 kHz mono PCM16. */
 interface PcmAudioSource {
     /** Blocking read into [pcm]; returns samples read, 0 to retry, or a negative error. */
     fun read(pcm: ShortArray): Int

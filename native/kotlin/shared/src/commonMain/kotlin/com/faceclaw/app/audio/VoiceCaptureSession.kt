@@ -27,6 +27,9 @@ interface VoiceCaptureHost {
     /** Opens the phone microphone at 16 kHz mono PCM16, or null when it cannot start. */
     fun openPhoneMic(): PcmAudioSource?
 
+    /** Open a verified headset on the capture worker. Null selects the normal glasses stream. */
+    fun openBluetoothMic(wanted: () -> Boolean): PcmAudioSource? = null
+
     /** Whether the on-device model files for [kind] are present (downloaded). */
     fun hasTranscriberModel(kind: VoiceModelKind): Boolean
 
@@ -51,8 +54,8 @@ interface VoiceCaptureHost {
  * worker thread (started through the shared [startThread]); listener callbacks go through the
  * host's [CallbackDispatcher] so the adapter decides the delivery thread.
  *
- * Audio comes from one of four sources, chosen at start(): the glasses' stock mixed stream, the
- * phone's microphone, the glasses' per-temple microphones ([setMicArray]), or a recording
+ * Live speech can prefer a headset with fallthrough to the glasses' mixed stream. Other
+ * sources are the preview phone mic, per-temple microphones ([setMicArray]), or a recording
  * played back in real time ([setReplay]). Each delivers [MicChunk]s; a live capture's chunks go
  * to the recorder ([setRecorder]) as they came, before any processing, which is what lets a
  * replay of the recording run the same processing again.
@@ -144,7 +147,7 @@ class VoiceCaptureSession(
         CLOUD, // decode locally, emit PCM for a cloud recognizer on the TS side
     }
 
-    private enum class Source { G2, PHONE, ARRAY, REPLAY }
+    private enum class Source { G2, BLUETOOTH, PHONE, ARRAY, REPLAY }
 
     private class AudioPacket(val data: ByteArray, arm: String?, val arrivalMs: Long) {
         val arm: String = arm ?: "?"
@@ -167,6 +170,8 @@ class VoiceCaptureSession(
     // so a mid-session setter call can't switch pipelines underneath the worker.
     @Volatile
     private var usePhoneMic = false
+    @Volatile
+    private var preferBluetooth = false
     // What the next capture reads (see start()); latched into activeSource and its
     // companions under `lock`, like usePhoneMic.
     @Volatile
@@ -239,6 +244,10 @@ class VoiceCaptureSession(
 
     fun setUsePhoneMic(usePhoneMic: Boolean) {
         this.usePhoneMic = usePhoneMic
+    }
+
+    fun setPreferBluetooth(preferred: Boolean) {
+        preferBluetooth = preferred
     }
 
     /**
@@ -342,7 +351,7 @@ class VoiceCaptureSession(
 
     fun start(requestedMode: String?, captureId: Int) {
         lock.withLock {
-            if (started) {
+            if (started || workerFinished != null) {
                 emitStatus("Voice control is already listening.")
                 emitStopped(captureId)
                 return
@@ -353,9 +362,10 @@ class VoiceCaptureSession(
                 path != null -> Source.REPLAY
                 usePhoneMic -> Source.PHONE
                 configure != null -> Source.ARRAY
+                preferBluetooth -> Source.BLUETOOTH
                 else -> Source.G2
             }
-            if ((source == Source.G2 || source == Source.ARRAY) && !host.isG2SessionReady()) {
+            if (source != Source.REPLAY && source != Source.PHONE && !host.isG2SessionReady()) {
                 emitStatus("Voice control needs an active G2 connection.")
                 emitStopped(captureId)
                 return
@@ -396,9 +406,8 @@ class VoiceCaptureSession(
             // a concurrent request shares it instead of restarting it.
             return true
         }
-        if (source == Source.PHONE || source == Source.REPLAY) {
-            // Neither has a glasses session to lose the enable to: the phone mic runs
-            // until stop(), a replay until its recording ends.
+        if (source == Source.PHONE || source == Source.REPLAY || source == Source.BLUETOOTH) {
+            // These sources do not run the glasses' packet stream.
             return true
         }
         return host.isG2AudioCaptureActive()
@@ -473,7 +482,7 @@ class VoiceCaptureSession(
                     lock.withLock { audioStarted = true }
                     emitStatus(listening)
                     try {
-                        processPhoneAudio(record)
+                        processDeviceAudio(record)
                     } finally {
                         record.close()
                     }
@@ -506,15 +515,40 @@ class VoiceCaptureSession(
                     emitStatus(listening)
                     processArray(link, configure, listening)
                 }
-                Source.G2 -> {
-                    packetDecoder = host.createPacketDecoder()
-                    if (!startG2Audio()) {
-                        emitStatus("Could not start G2 microphone input.")
-                        return
+                Source.BLUETOOTH, Source.G2 -> {
+                    if (activeSource == Source.BLUETOOTH) {
+                        val headset = host.openBluetoothMic { started }
+                        if (headset != null) {
+                            try {
+                                if (started) {
+                                    lock.withLock { audioStarted = true }
+                                    emitStatus("Listening (BT)...")
+                                    processDeviceAudio(headset)
+                                }
+                            } finally {
+                                headset.close()
+                            }
+                            if (started) emitStatus("Switching to G2...")
+                        }
                     }
-                    lock.withLock { audioStarted = true }
-                    emitStatus(listening)
-                    processG2Audio()
+                    // Keep one decoder session, verification context and deadline across
+                    // route loss. Never attempt the phone microphone or rejoin mid-take.
+                    if (started) {
+                        lock.withLock {
+                            audioStarted = false
+                            activeSource = Source.G2
+                        }
+                        packetDecoder = host.createPacketDecoder()
+                        if (started && (!host.isG2SessionReady() || !startG2Audio())) {
+                            emitStatus("Could not start G2 microphone input.")
+                            return
+                        }
+                        if (started) {
+                            lock.withLock { audioStarted = true }
+                            emitStatus(listening)
+                            processG2Audio()
+                        }
+                    }
                 }
             }
             // Verification result must precede the final transcript so the
@@ -812,12 +846,12 @@ class VoiceCaptureSession(
      * metadata. The blocking read returns every chunk (50 ms), which bounds how
      * long a stop() waits for the loop to notice `started` dropped.
      */
-    private fun processPhoneAudio(record: PcmAudioSource) {
+    private fun processDeviceAudio(record: PcmAudioSource) {
         val pcm = ShortArray(SAMPLE_RATE / 20)
         while (started) {
             val read = record.read(pcm)
             if (read < 0) {
-                logWarn("phone mic read failed: $read")
+                if (started) logWarn("device mic read failed: $read")
                 return
             }
             if (read == 0) {
@@ -1036,7 +1070,7 @@ class VoiceCaptureSession(
                 link.sendControl(MicArrayProtocol.control(MicArrayProtocol.OP_STOP), "stop", true, true)
                 link.stopForwarding()
             }
-            Source.PHONE, Source.REPLAY -> {}
+            Source.PHONE, Source.BLUETOOTH, Source.REPLAY -> {}
         }
         maybeEmitAudioStats(true)
     }

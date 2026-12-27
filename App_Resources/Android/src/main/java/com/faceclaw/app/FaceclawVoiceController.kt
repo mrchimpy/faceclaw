@@ -135,6 +135,9 @@ class FaceclawVoiceController(context: Context) {
 
         override fun openPhoneMic(): PcmAudioSource? = AndroidSpeechEngines.openPhoneMic(PHONE_MIC_CHUNK_SAMPLES)
 
+        override fun openBluetoothMic(wanted: () -> Boolean): PcmAudioSource? =
+            BluetoothVoiceInput.open(appContext, wanted)
+
         override fun hasTranscriberModel(kind: VoiceModelKind): Boolean = findAsrModelDir(kind) != null
 
         override fun loadTranscriber(kind: VoiceModelKind): OfflineTranscriber {
@@ -171,6 +174,10 @@ class FaceclawVoiceController(context: Context) {
     /** Source the next capture from the phone microphone (no glasses paired). */
     fun setUsePhoneMic(usePhoneMic: Boolean) {
         session.setUsePhoneMic(usePhoneMic)
+    }
+
+    fun setPreferBluetooth(preferred: Boolean) {
+        session.setPreferBluetooth(preferred)
     }
 
     /**

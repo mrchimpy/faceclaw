@@ -87,6 +87,7 @@ import {
   timeFormatSetting,
   toggleSettingMenuItem,
   useMicControlSetting,
+  voiceMicrophoneSetting,
   voiceProviderSetting,
   screenTimeoutSetting,
   wakeToLastAppSetting,
@@ -318,7 +319,9 @@ function settingsSections(): SettingsSection[] {
  * panel's menu sees a stable list between paints.
  */
 function voiceRows(): () => MenuItem[] {
-  const top = [enumSettingMenuItem(wakeWordActionSetting), enumSettingMenuItem(voiceProviderSetting)];
+  const top = [enumSettingMenuItem(wakeWordActionSetting)];
+  if (global.isAndroid && glassesTypeSetting.get() === "g2") top.push(enumSettingMenuItem(voiceMicrophoneSetting));
+  top.push(enumSettingMenuItem(voiceProviderSetting));
   const whisperServer = [
     textSettingMenuItem(whisperServerUrlSetting),
     textSettingMenuItem(whisperServerModelSetting),

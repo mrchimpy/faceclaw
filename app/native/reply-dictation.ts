@@ -2,7 +2,10 @@ import { isAsrModelReady } from "./asr-model";
 import { FaceclawVoiceControlBridge, voiceControlBridge, type PushToTalkOptions } from "./voice-control";
 import { voiceActivity } from "../ui/shell/voice-activity";
 
-export type ReplyEvent = { kind: "listening" | "partial" | "final" | "error"; text: string } | { kind: "finishing" };
+export type ReplyEvent =
+  | { kind: "listening"; text: string; input?: string }
+  | { kind: "partial" | "final" | "error"; text: string }
+  | { kind: "finishing" | "switching" };
 export type ReplyMic = { finish(): void; cancel(): void };
 type Notify = (event: ReplyEvent) => void;
 const MIC_OWNER = "notification-reply";
@@ -42,14 +45,20 @@ export class ReplyDictation {
       if (isFinal && stopping) finalText = text.trim();
       else if (!isFinal && !stopping) notify({ kind: "partial", text });
     });
-    const offStatus = bridge.onStatus(({ status, listening }) => {
+    let lastInput: string | undefined;
+    const offStatus = bridge.onStatus(({ status, listening, input }) => {
       if (canceled) return;
-      if (listening && !stopping && !started) {
-        // Count live input only. Loading and final decoding have separate limits.
-        started = true;
-        clearTimeout(timer);
-        timer = setTimeout(() => finish(), MAX_TAKE_MS);
-        notify({ kind: "listening", text: model });
+      if (listening && !stopping) {
+        if (!started) {
+          // One deadline for the whole take, including a mid-take handoff.
+          started = true;
+          clearTimeout(timer);
+          timer = setTimeout(() => finish(), MAX_TAKE_MS);
+        } else if (lastInput === input) return;
+        lastInput = input;
+        notify({ kind: "listening", text: model, ...(input ? { input } : {}) });
+      } else if (started && !stopping && status === "Switching to G2...") {
+        notify({ kind: "switching" });
       } else if (status.startsWith("Ignored")) failure = "Voice did not match";
       else if (/failed|could not|needs an active|not downloaded/i.test(status)) failure = "Voice input unavailable";
     });
@@ -104,6 +113,7 @@ export class ReplyDictation {
     try {
       bridge.startPushToTalk({
         communicator: options.communicator, usePhoneMic: options.usePhoneMic,
+        microphone: options.microphone,
         provider, elevenLabsApiKey: "", openAiApiKey: "", sonioxApiKey: "",
         speakerVerification: options.speakerVerification,
         noiseSuppression: options.noiseSuppression, beamFilter: options.beamFilter,

@@ -3,6 +3,8 @@ import {
   brightnessSetting,
   displayLayoutSetting,
   glassesModelName,
+  glassesTypeSetting,
+  voiceMicrophoneSetting,
   onAnySettingChanged,
   phoneInputStyleSetting,
   type BrightnessSetting,
@@ -63,6 +65,8 @@ export class SettingsViewModel extends Observable {
   }
 
   private refreshSettings(): void {
+    this.notifyPropertyChange("microphoneVisibility", this.microphoneVisibility);
+    this.notifyPropertyChange("microphoneLabel", this.microphoneLabel);
     this.notifyPropertyChange("displayModeLabel", this.displayModeLabel);
     this.notifyPropertyChange("brightnessAuto", this.brightnessAuto);
     this.notifyPropertyChange("brightnessSliderEnabled", this.brightnessSliderEnabled);
@@ -70,6 +74,24 @@ export class SettingsViewModel extends Observable {
     this.notifyPropertyChange("watchStyleClass", this.watchStyleClass);
     this.notifyPropertyChange("ringStyleClass", this.ringStyleClass);
     this.notifyPropertyChange("phoneInputStyleHint", this.phoneInputStyleHint);
+  }
+
+  get microphoneVisibility(): "visible" | "collapsed" {
+    return global.isAndroid && glassesTypeSetting.get() === "g2" ? "visible" : "collapsed";
+  }
+
+  get microphoneLabel(): string {
+    return this.microphoneVisibility === "visible" ? voiceMicrophoneSetting.displayValue() + " ▾" : "";
+  }
+
+  async onMicrophoneTap(): Promise<void> {
+    if (this.microphoneVisibility !== "visible") return;
+    const setting = voiceMicrophoneSetting;
+    const actions = setting.values.map(value => setting.displayValue(value) + (value === setting.get() ? "  ✓" : ""));
+    const picked = await Dialogs.action({ title: setting.label, cancelButtonText: "Cancel", actions });
+    const value = setting.values[actions.indexOf(picked)];
+    if (value && value !== setting.get()) setting.set(value);
+    this.notifyPropertyChange("microphoneLabel", this.microphoneLabel);
   }
 
   // ---- display mode ----

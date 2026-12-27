@@ -1008,6 +1008,17 @@ const voiceProviderLabels: Record<VoiceProvider, string> = {
   "whisper-server": "Whisper server (self-hosted)",
 };
 
+export const voiceMicrophoneSetting = new ConfigSettingEnum<"bluetooth" | "g2">({
+  id: "voice-microphone",
+  label: "Microphone",
+  storageKey: "voice.microphone",
+  defaultValue: "bluetooth",
+  values: ["bluetooth", "g2"],
+  formatValue: (value) => value === "bluetooth" ? "Prefer Bluetooth" : "G2 only",
+  description: "For your next live voice session, use a verified Bluetooth headset when available or always use the G2. If Bluetooth is unavailable or disconnects, capture continues on G2. The microphone array and raw glasses audio stay on G2.",
+  reportInAnalytics: false,
+});
+
 export const voiceProviderSetting = new ConfigSettingEnum<VoiceProvider>({
   id: "voice-provider",
   label: "Transcription Provider",
