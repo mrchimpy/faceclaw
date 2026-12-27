@@ -1,6 +1,45 @@
 # Notification replies for FaceClaw
 
-Android trial on `feature/notification-replies-phase1`, based on [the hardware-tested 0.9.1 WebView fix](https://github.com/mrchimpy/faceclaw/commit/d34e6949bce6d30afa6e0d882ee13128d6d92098). The change lives in the phone host. It leaves the glasses firmware, My Relay plugin, and relay companion untouched.
+## Phase 2 · Local voice replies
+
+The [Phase 2 branch](https://github.com/mrchimpy/faceclaw/tree/feature/notification-replies-phase2) starts from the [Phase 1 hardware results](https://github.com/mrchimpy/faceclaw/commit/917227a2cec7c26947e45a16d43e0fb2d7ae6f0e). The change lives in the Android phone host. It leaves the glasses firmware, My Relay plugin and relay companion unchanged. No always-on PC is needed.
+
+**[Follow the illustrated Phase 2 field protocol](tests/native/VoiceReplyProtocol.md)** for setup, cancellation, review, recipient verification and rollback. Physical G2/R1 dictation and real P2 message delivery are pending field tests. The SMS and Discord confirmations below apply to P1.
+
+### How to reply
+
+1. Download **Moonshine (English)** in Settings → Voice and select **On-device (Moonshine)**. The optional **On-device (Whisper)** provider uses a separate English base model. Both run on the phone. A connected session uses the G2 microphones. Preview-only mode uses the phone microphone.
+2. Open an eligible notification with the phone unlocked. Choose **Voice reply**, wait for Listening, speak, then tap to finish. Double-tap cancels. The recording limit is 45 seconds from starting the take. A timeout discards the take.
+3. Check the app, conversation title and exact wording. Scroll to **Re-record** to replace the entire draft. Each review page starts on **Cancel**. **Next page** leads through a long draft and **Previous** returns to an earlier page. Only the last page offers **Send**. Select it and tap within 60 seconds of the review opening to send a real message.
+
+### Safeguards
+
+- The action must pass the Phase 1 Android checks below. The listener rechecks the unlocked phone and live notification at the start of capture, when freezing the transcript and immediately before submission. Dismissing the source on the phone closes its view on the glasses. A replacement, removal or listener disconnect invalidates the outstanding ticket.
+- Each recording uses its own speech controller, separate from assistant transcription. It refuses remote providers, missing models and a busy microphone. The app passes no cloud credentials, recording path or replay input for replies. It no longer logs transcript previews from the native decoder.
+- Live words are provisional. A recording ticket cannot submit. Only a final result after the finishing tap can create a new, single-use review ticket. Android collapses whitespace, rejects empty text and drafts over 2,000 UTF-16 code units, then returns exactly the frozen text for display. Re-recording and canceling discard the current ticket. Late callbacks must match the active take.
+- **Reply submitted** confirms local handoff to the notification's own action. The messaging app controls delivery. Check the recipient before retrying. The unchanged-post guard is scoped to the current listener session. There are no automatic retries.
+
+### Phase 2 build record
+
+| Item | Verified value |
+| --- | --- |
+| Source | [1b49e0d](https://github.com/mrchimpy/faceclaw/commit/1b49e0dc7d0fc2306b8848a4704ff17d1da20a18) · [Android build](https://github.com/mrchimpy/faceclaw/actions/runs/52134188635) |
+| Package | `com.faceclaw.app.reply091p2` · `0.9.1-reply.2` · ARM64 · separate, disposable test signer |
+| APK | `FaceClaw-0.9.1-Reply-P2.apk` · 102,463,075 bytes |
+| APK SHA-256 | `c6b0050d8d0ceb298cadb14ef9e6c431bb7533a5197cdb53f61410ac1017b95c` |
+| Trial signing certificate SHA-256 | `9d14352feb8cd05dbf970559b286bed9f054ad81bd432f30ae1f93c4de124616` |
+| Distributed ZIP | `FaceClaw-0.9.1-Reply-P2.zip` · 49,990,200 bytes · one signed APK |
+| ZIP SHA-256 | `2cd8a810d89aadc312bb309ea5cb4cb528a9e03ef54bb6d49176d97c857b90c9` |
+
+TypeScript, changed-file lint and all 67 focused notification and voice tests passed. The full suite had 1,415 passes and six skips. The same 11 iOS Glanceboard tests failed on the untouched baseline and P2 because their harness lacks the `./ring-connection` stub. The build passed Android signature, alignment, package and library checks. The distributed ZIP was decompressed and compared byte for byte with the signed build.
+
+The [Android 16 notification probe](https://github.com/mrchimpy/faceclaw/actions/runs/52134339773) launched the original P2 APK alongside P1. A separately signed, instrumented copy delivered the exact normalized draft once to a local receiver. The probe verified that a recording ticket cannot submit and a review cannot be overwritten. It rejected blank and oversized text, cancellation, late callbacks, a changed or removed post, expiry after 61 seconds, replay and duplicate attempts. There was no external recipient.
+
+The [Android 16 speech replay](https://github.com/mrchimpy/faceclaw/actions/runs/52135947619) passed with both Moonshine and Whisper. Each recognized the two expected words in a synthetic English sentence and emitted one final transcript before stopping. The [first run](https://github.com/mrchimpy/faceclaw/actions/runs/52134905199) timed out during Moonshine's partial decoding under ARM64 translation. Only the test harness wait was extended. The APK and its time limits were unchanged. This checks recognition and callback order. Live G2 audio, timing on the OnePlus 15 and physical controls still need field testing.
+
+## Phase 1 · Fixed replies
+
+Android trial on `feature/notification-replies-phase1`, based on [the hardware-tested 0.9.1 WebView fix](https://github.com/mrchimpy/faceclaw/commit/d34e6949bce6d30afa6e0d882ee13128d6d92098).
 
 **Phase 1 passed the core hardware trial on December 27, 2026.** The operator verified fixed-text replies on the OnePlus 15 with G2 and R1. These letters follow the short field checklist. The [extended protocol](tests/native/NotificationReplies.md) uses different letters for later checks.
 
@@ -14,7 +53,7 @@ Android trial on `feature/notification-replies-phase1`, based on [the hardware-t
 
 The operator did not report separate lock, expiry, duplicate, same-key replacement or RCS tests. Keep these as follow-up checks.
 
-## Trial build record
+### Phase 1 build record
 
 | Item | Verified value |
 | --- | --- |
@@ -39,7 +78,7 @@ The [Android 16 emulator run](https://github.com/mrchimpy/faceclaw/actions/runs/
 | 5 · Compatibility | Test SMS, RCS, Signal, WhatsApp and any other approved apps with inline replies. Exercise grouped threads, profile boundaries, lock policy, reconnect and stale actions. | Record results per app and OS version. Keep unsupported cases explicit. Recheck My Relay background launch and idle behavior. |
 | 6 · Optional assistance | Consider opt-in rewriting of a draft. Keep the original available and require review of any changed text. | Separate decision on privacy and providers. No automatic sending or dependency on a PC for basic replies. |
 
-## How Phase 1 works
+## How the earlier Phase 1 trial works
 
 The shared notification detail view labels an eligible action **Test reply**. The listener checks for one free-form input on a mutable pending intent owned by the same posting app, UID and Android user. It excludes group summaries and requires a nonblank notification title. It accepts Android's reply semantic or an untagged free-form action on a message notification or with the English label “Reply”. Android 12 or later is required for this trial's mutability check. Support depends on what each notification exposes, even within one app.
 
@@ -52,6 +91,7 @@ On confirmation, Kotlin consumes the ticket and rechecks the key, posting time, 
 ## Development and verification
 
 - [Phone build](.github/workflows/notification-replies.yml) produces an isolated ARM64 trial with a fresh disposable signer. Rebuilds with the same package ID cannot update a differently signed trial in place.
-- Run `npm ci`, `npx tsc --noEmit`, then `npx tsc -p tests/tsconfig.json && node --test tests/notification*.test.cjs`. The reply UI tests exercise the real action parser, menus and detail layer with a simulated native service.
-- [Android emulator probe](.github/workflows/reply-probe.yml) checks the original APK's launch next to the earlier WebView test. It uses a separately re-signed temporary copy for instrumentation with a local notification publisher. That fixture has no messaging account and is absent from the distributed APK.
-- [Hardware protocol](tests/native/NotificationReplies.md) covers the actual phone, glasses and recipient. Record results without private message contents.
+- Run `npm ci`, `npx tsc --noEmit`, then `npx tsc -p tests/tsconfig.json && node --test tests/notification*.test.cjs`. The reply UI tests exercise the real action parser, menus and detail layer with a simulated native service. Include `tests/reply-dictation.test.cjs tests/voice*.test.cjs tests/ios-notification-icons.test.cjs` in the Node invocation for the full focused set.
+- [Android emulator probe](.github/workflows/reply-probe.yml) checks that the original P2 APK launches alongside P1. It uses a separately re-signed temporary copy for instrumentation with a local notification publisher. That fixture has no messaging account and is absent from the distributed APK.
+- [Local recognition check](.github/workflows/reply-asr.yml) passes synthetic speech to the Android controller's replay input with the same checksum-verified models used by the phone. Its ARM64 binary runs under x86_64 translation. Emulator timing is not a measure of G2 or phone latency.
+- [Phase 2 hardware protocol](tests/native/VoiceReplyProtocol.md) covers the phone, glasses, ring and recipient. [Phase 1 checklist](tests/native/NotificationReplies.md) is retained for regression testing on P1. Keep private message contents out of reports.
