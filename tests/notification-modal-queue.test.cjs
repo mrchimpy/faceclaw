@@ -27,10 +27,13 @@ test("only one modal is open; later notifications wait and open as each closes",
   queue.post("c", false);
   assert.deepEqual(host.opened.map((modal) => modal.notificationKey), ["a"]);
   assert.deepEqual(queue.queuedKeys(), ["b", "c"]);
+  assert.equal(queue.activeModal(), host.opened[0]);
   queue.closed(host.opened[0]);
+  assert.equal(queue.activeModal(), host.opened[1]);
   assert.deepEqual(host.opened.map((modal) => modal.notificationKey), ["a", "b"]);
   queue.closed(host.opened[1]);
   queue.closed(host.opened[2]);
+  assert.equal(queue.activeModal(), undefined);
   assert.deepEqual(host.opened.map((modal) => modal.notificationKey), ["a", "b", "c"]);
   assert.equal(host.sleeps, 0);
   // With nothing open, the next notification opens at once.

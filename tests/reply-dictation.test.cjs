@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loader } = require('./helpers/load-typescript.cjs');
 
-function setup({ ready = true, held = false, broken = false } = {}) {
+function setup({ ready = true, held = false, broken = false, delayed = false } = {}) {
   const timers = new Map(), bridges = [], models = [], events = [];
   const globals = {
     global: { isAndroid: true },
@@ -21,7 +21,7 @@ function setup({ ready = true, held = false, broken = false } = {}) {
     startPushToTalk(options) {
       if (broken) throw Error('no device');
       this.options = options;
-      this.status({ status: 'Listening...', listening: true });
+      if (!delayed) this.status({ status: 'Listening...', listening: true });
     }
     stopPushToTalk() { this.stops++; return this.done; }
     stop() { this.stops++; }
@@ -132,7 +132,7 @@ test('capture expiry and a hung decoder release audio and cannot finalize a late
     const mic = s.start();
     const b = s.bridges[0];
     if (finish) mic.finish();
-    else s.timers.get(45_000)();
+    else s.timers.get(60_000)();
     s.timers.get(12_000)();
     assert.equal(b.stops, 1);
     assert.ok(!s.voiceActivity.isActive() && !s.dictation.busy);
@@ -143,4 +143,40 @@ test('capture expiry and a hung decoder release audio and cannot finalize a late
     assert.deepEqual(s.events.map(e => e[0]), ['listening', 'error', 'listening']);
     assert.ok(s.dictation.busy);
   }
+});
+
+test('start delay does not eat into a minute of recording and repeated listening cannot extend it', async () => {
+  const s = setup({ delayed: true });
+  const mic = s.start();
+  const b = s.bridges[0];
+  assert.deepEqual([...s.timers.keys()], [45_000]);
+  b.status({ status: 'Listening...', listening: true });
+  assert.deepEqual([...s.timers.keys()], [60_000]);
+  const deadline = s.timers.get(60_000);
+  b.status({ status: 'Listening...', listening: true });
+  assert.equal(s.timers.get(60_000), deadline);
+  assert.equal(s.events.length, 1);
+  mic.finish();
+  assert.deepEqual([...s.timers.keys()], [12_000]);
+  deadline(); // Simulate a queued timer racing the finishing tap.
+  b.transcript({ text: 'just in time', isFinal: true });
+  b.complete();
+  await b.done;
+  assert.deepEqual(s.events, [['listening', 'Moonshine'], ['final', 'just in time']]);
+  assert.equal(s.timers.size, 0);
+});
+
+test('a take reaching one minute stops without queuing a send or a review', async () => {
+  const s = setup();
+  s.start();
+  const b = s.bridges[0];
+  b.transcript({ text: 'first words', isFinal: false });
+  s.timers.get(60_000)();
+  b.transcript({ text: 'unapproved', isFinal: true });
+  b.complete();
+  await b.done;
+  assert.equal(b.stops, 1);
+  assert.deepEqual(s.events.at(-1), ['error', 'Recording expired']);
+  assert.equal(s.dictation.busy, false);
+  assert.equal(s.timers.size, 0);
 });

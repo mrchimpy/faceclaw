@@ -6,17 +6,19 @@ const { GrayImage } = require('../.test-build/app/graphics/image.js');
 const { Menu } = require('../.test-build/app/ui/menu-core.js');
 
 const text = 'Here in five minutes, see you soon!';
-const send = ['scroll-down', 'scroll-down', 'click'];
+const send = ['scroll-down', 'click'];
 
 // Use the real notification parser, bridge, menu, and detail layer. No phone or app account needed.
 function scenario({ eligible = true, prepare, stage, submit, micError, viewport = bordered(480, 168), origin = 'notifications-list' } = {}) {
   const events = [], labels = [];
   const takes = [], timers = new Map();
-  const state = { gone: false, time: 1798344000123 };
+  const state = { gone: false, time: 1798344000123, actions: [
+    { index: 3, title: 'Answer', enabled: true, voiceReply: eligible },
+  ] };
   const native = {
     getActiveNotificationsJson: () => JSON.stringify(state.gone ? [] : [{
       key: 'fixture', appName: 'Inbox', packageName: 'org.fixture', title: 'Chat A', postTime: state.time,
-      actions: [{ index: 3, title: 'Answer', enabled: true, voiceReply: eligible }],
+      actions: state.actions,
     }]),
     prepareVoiceReply(...args) {
       events.push(['prepare', ...args]);
@@ -28,6 +30,7 @@ function scenario({ eligible = true, prepare, stage, submit, micError, viewport 
     },
     cancelVoiceReply(id) { events.push(['cancel', id]); },
     submitVoiceReply(id) { events.push(['submit', id]); return submit ?? 'Reply submitted'; },
+    dismissNotification(key) { events.push(['dismiss', key]); state.gone = true; return true; },
     invokeNotificationAction(...args) { events.push(['ordinary', ...args]); return true; },
   };
   const font = {
@@ -73,7 +76,7 @@ function scenario({ eligible = true, prepare, stage, submit, micError, viewport 
   };
 }
 
-const open = ['scroll-down', 'click'];
+const open = ['click'];
 
 
 test('tap to review waits for the final, shows the exact frozen draft and submits only the new ticket once', async () => {
@@ -95,11 +98,10 @@ test('tap to review waits for the final, shows the exact frozen draft and submit
   await s.input(...send);
   assert.equal(s.events.length, 3);
   const preview = s.paint();
-  for (const label of ['Inbox', 'Chat A', text, 'Cancel', 'Re-record', 'Send']) assert.ok(preview.includes(label), label);
+  assert.deepEqual(preview, ['Inbox', 'Chat A', text, 'Cancel', 'Send', 'Re-record']);
   await s.input(...send);
-  assert.ok(s.paint().includes('Reply submitted'));
-  assert.equal(s.layer.outlivesNotification(), true);
-  await s.input('click');
+  assert.equal(s.layer.outlivesNotification(), false);
+  assert.equal(s.layer.replyInProgress(), false);
   assert.deepEqual(s.events.slice(3), [['submit', 'review-1'], ['close']]);
   assert.equal(s.timers.size, 0);
 });
@@ -110,7 +112,7 @@ test('double-tap stops capture, drops late callbacks and a canceled review canno
   s.takes[0]('final', 'too late');
   await s.dictate();
   s.paint();
-  await s.input('scroll-down', 'scroll-down', 'double-click');
+  await s.input('scroll-down', 'double-click');
   assert.deepEqual(s.events.map(e => e[0]), ['prepare', 'cancel', 'stop', 'prepare', 'finish', 'stage', 'cancel']);
   assert.equal(s.layer.outlivesNotification(), false);
   assert.equal(s.timers.size, 0);
@@ -121,7 +123,7 @@ test('Re-record drops the first draft and only the second take can be sent', asy
   await s.input(...open);
   await s.dictate('old');
   s.paint();
-  await s.input('scroll-down', 'click');
+  await s.input('scroll-down', 'scroll-down', 'click');
   s.takes[0]('error', 'late failure');
   await s.dictate('new');
   const second = s.paint();
@@ -186,16 +188,62 @@ test('phone dismissal closes a recording or review, and replacement invalidates 
   assert.deepEqual(s.events.at(-1), ['cancel', 'review-1']);
 });
 
-test('a review expires after 60 seconds even when Send is highlighted', async () => {
+test('review sets no timer, keeps Send selected across repaints and closes immediately on success', async () => {
+  for (const origin of ['notifications-list', 'new-notification-modal', 'notification-tray']) {
+    const s = scenario({ origin });
+    await s.input(...open);
+    await s.dictate();
+    s.paint();
+    await s.input('scroll-down');
+    assert.equal(s.timers.size, 0);
+    assert.ok(s.paint().includes(text));
+    assert.equal(s.layer.replyInProgress(), true);
+    await s.input('click');
+    assert.deepEqual(s.events.slice(-2), [['submit', 'review-1'], ['close']]);
+    assert.equal(s.layer.outlivesNotification(), false);
+  }
+});
+
+test('message menu defaults to Voice reply, uses app read index, and keeps Back distinct from Dismiss', async () => {
+  for (let pos = 0; pos < 4; pos++) {
+    const s = scenario({ origin: 'new-notification-modal' });
+    s.state.actions.unshift(
+      { index: 0, title: 'Unrelated action', enabled: true },
+      { index: 2, title: 'Read this', enabled: true, markAsRead: true },
+    );
+    const labels = s.paint();
+    assert.deepEqual(labels.slice(-4), ['Voice reply', 'Mark as read', 'Back', 'Dismiss']);
+    assert.ok(!labels.includes('Unrelated action'));
+    await s.input(...Array(pos).fill('scroll-down'));
+    s.paint();
+    await s.input('click');
+    if (pos === 0) assert.equal(s.events[0][0], 'prepare');
+    if (pos === 1) assert.deepEqual(s.events, [['ordinary', 'fixture', 2]]);
+    if (pos === 2) assert.deepEqual(s.events, [['close']]);
+    if (pos === 3) assert.deepEqual(s.events, [['dismiss', 'fixture'], ['close']]);
+  }
+});
+
+test('unavailable read action is omitted and a changed action list cannot turn Back into Dismiss', async () => {
+  const s = scenario();
+  s.state.actions.unshift({ index: 0, title: 'Read', enabled: true, markAsRead: true });
+  s.paint();
+  await s.input('scroll-down', 'scroll-down');
+  s.state.actions[0].enabled = false;
+  await s.input('click');
+  assert.deepEqual(s.events, []);
+  assert.deepEqual(s.paint().slice(-3), ['Voice reply', 'Back', 'Dismiss']);
+  await s.input('click');
+  assert.equal(s.events[0][0], 'prepare');
+});
+
+test('Cancel is first on a short review and returns to Voice reply', async () => {
   const s = scenario();
   await s.input(...open);
   await s.dictate();
   s.paint();
-  await s.input('scroll-down', 'scroll-down');
-  s.timers.get(60_000)();
-  assert.ok(s.paint().includes('Review expired'));
-  await s.input('click');
-  assert.deepEqual(s.events.slice(-2), [['cancel', 'review-1'], ['close']]);
+  await s.input('click', 'click');
+  assert.deepEqual(s.events.map(e => e[0]), ['prepare', 'finish', 'stage', 'cancel', 'prepare']);
 });
 
 test('microphone, lock and stale failures never fall back to the ordinary notification action', async () => {
@@ -228,6 +276,6 @@ test('removal while decoding discards delayed results and a tiny viewport blocks
 test('ordinary notification actions retain their original label and index', async () => {
   const s = scenario({ eligible: false });
   assert.ok(s.paint().includes('Answer'));
-  await s.input(...open);
+  await s.input('scroll-down', 'click');
   assert.deepEqual(s.events, [['ordinary', 'fixture', 3]]);
 });
