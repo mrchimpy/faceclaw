@@ -1,0 +1,70 @@
+name: FaceClaw side-by-side installation
+on:
+  push:
+    branches: [fix/evenhub-background-launch-0.9.1]
+    paths:
+      - '.github/workflows/webview-install.yml'
+      - '.github/workflows/webview-trial.yml'
+      - 'App_Resources/Android/**'
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  install:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    steps:
+      - name: Verify the published phone APK and retrieve the two trial artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sudo chown "$(id -u):$(id -g)" /dev/kvm
+          curl --fail --silent --show-error --location -o official.apk https://github.com/jimrandomh/faceclaw/releases/download/0.9.1/Faceclaw-0.9.1.apk
+          echo '731a4f70984ae3313721a81503ee10ac16699cda26fa2b9323090b0aaf11d0eb  official.apk' | sha256sum -c -
+          download_trial() {
+            local branch=$1 artifact=$2 run status
+            for attempt in {1..70}; do
+              read -r run status <<< "$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/runs" \
+                -f branch="$branch" -f event=push --jq '[.workflow_runs[] | select(.path == ".github/workflows/webview-trial.yml")][0] | [.id, (.conclusion // .status)] | @tsv')"
+              case "$status" in
+                success) gh run download "$run" -R "$GITHUB_REPOSITORY" -n "$artifact"; return ;;
+                failure|cancelled|timed_out) echo "Phone build $run ended with $status"; return 1 ;;
+              esac
+              sleep 10
+            done
+            return 1
+          }
+          download_trial fix/evenhub-background-launch FaceClaw-WebView-Test
+          download_trial "$GITHUB_REF_NAME" FaceClaw-0.9.1-WebView-Test
+          sha256sum *.apk
+      - name: Prepare installation and first-run checks
+        run: |
+          cat > "$RUNNER_TEMP/coexist.sh" <<'SCRIPT'
+          set -euo pipefail
+          adb install official.apk
+          adb install FaceClaw-WebView-Test.apk
+          adb install FaceClaw-0.9.1-WebView-Test.apk
+          adb shell pm list packages com.faceclaw.app
+          for pkg in com.faceclaw.app.webview091 com.faceclaw.app.webviewtest; do
+            adb shell am start -W -n "$pkg/com.tns.NativeScriptActivity"
+            sleep 12
+            adb logcat -d -s AndroidRuntime:E NativeScript:E
+            adb shell pidof "$pkg"
+            adb shell uiautomator dump /sdcard/onboarding.xml
+            adb exec-out cat /sdcard/onboarding.xml > "$RUNNER_TEMP/$pkg.xml"
+            grep -Fq "package=\"$pkg\"" "$RUNNER_TEMP/$pkg.xml"
+            grep -qi 'Perching on the faces of giants' "$RUNNER_TEMP/$pkg.xml"
+            echo "$pkg reached onboarding"
+          done
+          SCRIPT
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: bash "$RUNNER_TEMP/coexist.sh"
