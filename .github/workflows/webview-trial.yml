@@ -1,0 +1,86 @@
+name: FaceClaw WebView trial
+on:
+  push:
+    branches: [fix/evenhub-background-launch]
+    paths:
+      - 'App_Resources/Android/**'
+      - '.github/workflows/webview-trial.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  phone:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          cache-dependency-path: native/ssh/go.sum
+      - name: Prepare Android and NativeScript
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0' 'cmake;3.22.1' 'ndk;28.2.13676358'
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          npm install --prefix "$RUNNER_TEMP/cli" --no-audit --no-fund nativescript@9.2.2
+          echo "$RUNNER_TEMP/cli/node_modules/.bin" >> "$GITHUB_PATH"
+          npm ci --no-audit --no-fund
+          mkdir -p "$HOME/.gradle"
+          printf '%s\n' 'org.gradle.jvmargs=-Xmx5g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8' 'org.gradle.workers.max=3' >> "$HOME/.gradle/gradle.properties"
+      - name: Build an isolated ARM64 phone APK with a disposable test key
+        run: |
+          set -euo pipefail
+          # Keep the Java, Kotlin and JNI namespaces intact. Only the test APK
+          # gets a different installer ID, launcher name and version suffix.
+          cat >> App_Resources/Android/app.gradle <<'GRADLE'
+
+          android.buildTypes.release {
+            applicationIdSuffix ".webviewtest"
+            versionNameSuffix "-webview.1"
+          }
+          GRADLE
+          sed -i 's/>Faceclaw</>FaceClaw Test</g' App_Resources/Android/src/main/res/values/strings.xml
+          export PASS="$(openssl rand -hex 24)"
+          echo "::add-mask::$PASS"
+          key="$RUNNER_TEMP/trial.jks"
+          trap 'rm -f "$key"' EXIT
+          keytool -genkeypair -keystore "$key" -storetype JKS -alias trial -keyalg RSA -keysize 3072 \
+            -storepass:env PASS -keypass:env PASS -validity 3650 -dname 'CN=FaceClaw WebView Trial'
+          ns build android --release --key-store-path "$key" --key-store-password "$PASS" \
+            --key-store-alias trial --key-store-alias-password "$PASS" --copy-to "$RUNNER_TEMP/FaceClaw-WebView-Test.apk"
+      - name: Check install identity, signer, alignment and native libraries
+        run: |
+          set -euo pipefail
+          apk="$RUNNER_TEMP/FaceClaw-WebView-Test.apk"
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          "$tools/apksigner" verify --verbose --print-certs "$apk"
+          "$tools/zipalign" -c 4 "$apk"
+          "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/badging.txt"
+          grep "^package: name='com.faceclaw.app.webviewtest'" "$RUNNER_TEMP/badging.txt"
+          grep "^application-label:'FaceClaw Test'" "$RUNNER_TEMP/badging.txt"
+          grep "^native-code:.*arm64-v8a" "$RUNNER_TEMP/badging.txt"
+          unzip -Z1 "$apk" > "$RUNNER_TEMP/files.txt"
+          for lib in libNativeScript.so libfaceclaw_lc3.so libfaceclaw_llama.so libsherpa-onnx-jni.so libonnxruntime.so; do
+            grep -Fx "lib/arm64-v8a/$lib" "$RUNNER_TEMP/files.txt"
+          done
+          sha256sum "$apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FaceClaw-WebView-Test
+          path: ${{ runner.temp }}/FaceClaw-WebView-Test.apk
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
