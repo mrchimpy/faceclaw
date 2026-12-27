@@ -48,6 +48,7 @@ wait "$runner"
 cat instrumentation.log
 grep -q 'probe=OK' instrumentation.log
 adb logcat -d -s ReplyProbe:I > probe.log
+grep -q OS_REJECTED_IMMUTABLE probe.log
 test "$(grep -c RECEIVED_EXACT probe.log)" = 1
 ! grep -q RECEIVED_INVALID probe.log || exit 1
 echo 'Fixture received the reviewed text exactly once'

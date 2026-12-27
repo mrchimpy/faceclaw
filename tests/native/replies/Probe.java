@@ -35,14 +35,23 @@ public final class Probe extends Instrumentation {
             PendingIntent token = PendingIntent.getBroadcast(c, ID, reply, flags);
             RemoteInput.Builder input = new RemoteInput.Builder(FIELD);
             if ("choices".equals(mode)) input.setAllowFreeFormInput(false).setChoices(new String[] { "yes", "no" });
-            Notification.Action.Builder action = new Notification.Action.Builder(null, "Answer", token)
-                    .setSemanticAction(Notification.Action.SEMANTIC_ACTION_REPLY);
+            Notification.Action.Builder action = new Notification.Action.Builder(null, "Answer", token);
+            if (!"untagged".equals(mode) && !"search".equals(mode)) {
+                action.setSemanticAction(Notification.Action.SEMANTIC_ACTION_REPLY);
+            }
             if (!"plain".equals(mode)) action.addRemoteInput(input.build());
             Notification.Builder notification = new Notification.Builder(c, "test")
                     .setSmallIcon(android.R.drawable.ic_dialog_email).setContentTitle(mode)
-                    .setContentText("Synthetic input").setCategory(Notification.CATEGORY_MESSAGE)
+                    .setContentText("Synthetic input").setCategory("search".equals(mode) ? Notification.CATEGORY_STATUS : Notification.CATEGORY_MESSAGE)
                     .addAction(action.build());
-            manager.notify(ID, notification.build());
+            try {
+                manager.notify(ID, notification.build());
+            } catch (IllegalArgumentException rejected) {
+                // Android 16 rejects the malformed post before any listener can see it.
+                if (!"immutable".equals(mode) || !String.valueOf(rejected.getMessage()).contains("must be mutable")) throw rejected;
+                Log.i(TAG, "OS_REJECTED_IMMUTABLE");
+                return;
+            }
             Log.i(TAG, "posted " + mode);
         }
     }
@@ -102,7 +111,11 @@ public final class Probe extends Instrumentation {
             Log.i(TAG, "READY");
             fixture("plain", false);
             fixture("choices", false);
-            fixture("immutable", false);
+            post("immutable");
+            SystemClock.sleep(750);
+            check("choices".equals(current().getString("title")), "immutable did not replace prior post");
+            fixture("search", false);
+            fixture("untagged", true);
             JSONObject first = fixture("first", true);
             String canceled = ticket(first);
             listener.getMethod("cancelTestReply", String.class).invoke(null, canceled);
