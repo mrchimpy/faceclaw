@@ -4,7 +4,17 @@
 
 The [Phase 2 branch](https://github.com/mrchimpy/faceclaw/tree/feature/notification-replies-phase2) starts from the [Phase 1 hardware results](https://github.com/mrchimpy/faceclaw/commit/917227a2cec7c26947e45a16d43e0fb2d7ae6f0e). The change lives in the Android phone host. It leaves the glasses firmware, My Relay plugin and relay companion unchanged. No always-on PC is needed.
 
-**[Follow the illustrated Phase 2 field protocol](tests/native/VoiceReplyProtocol.md)** for setup, cancellation, review, recipient verification and rollback. Physical G2/R1 dictation and real P2 message delivery are pending field tests. The SMS and Discord confirmations below apply to P1.
+**[Follow the illustrated Phase 2 field protocol](tests/native/VoiceReplyProtocol.md)** for setup, cancellation, review, recipient verification and rollback. **The operator reported all five Phase 2 field checks passed on December 27, 2026.** These results apply to the signed P2 trial listed below.
+
+| Check | Reported result |
+| --- | --- |
+| A · Start and review | Pass. Dictation produced a reviewable draft. |
+| B · Cancel | Pass. Cancellation worked. |
+| C · Re-record and send | Pass. The replacement draft was sent. |
+| D · Dismiss on phone | Pass. Dismissing the source closed it on the glasses. |
+| E · Delivery | Pass. SMS and Discord both passed. |
+
+The operator prefers the current tap-to-start, tap-to-review and double-tap-to-cancel controls. Keep them. The next revision prioritizes Voice reply, moves Send directly below Cancel, removes the review deadline and closes immediately after successful submission. No separate F–L results or model comparison were reported.
 
 ### How to reply
 
@@ -35,7 +45,7 @@ TypeScript, changed-file lint and all 67 focused notification and voice tests pa
 
 The [Android 16 notification probe](https://github.com/mrchimpy/faceclaw/actions/runs/52134339773) launched the original P2 APK alongside P1. A separately signed, instrumented copy delivered the exact normalized draft once to a local receiver. The probe verified that a recording ticket cannot submit and a review cannot be overwritten. It rejected blank and oversized text, cancellation, late callbacks, a changed or removed post, expiry after 61 seconds, replay and duplicate attempts. There was no external recipient.
 
-The [Android 16 speech replay](https://github.com/mrchimpy/faceclaw/actions/runs/52135947619) passed with both Moonshine and Whisper. Each recognized the two expected words in a synthetic English sentence and emitted one final transcript before stopping. The [first run](https://github.com/mrchimpy/faceclaw/actions/runs/52134905199) timed out during Moonshine's partial decoding under ARM64 translation. Only the test harness wait was extended. The APK and its time limits were unchanged. This checks recognition and callback order. Live G2 audio, timing on the OnePlus 15 and physical controls still need field testing.
+The [Android 16 speech replay](https://github.com/mrchimpy/faceclaw/actions/runs/52135947619) passed with both Moonshine and Whisper. Each recognized the two expected words in a synthetic English sentence and emitted one final transcript before stopping. The [first run](https://github.com/mrchimpy/faceclaw/actions/runs/52134905199) timed out during Moonshine's partial decoding under ARM64 translation. Only the test harness wait was extended. The APK and its time limits were unchanged. This checks recognition and callback order. The A–E results above cover live use. No handset performance measurements were reported.
 
 ## Phase 1 · Fixed replies
 
@@ -73,7 +83,7 @@ The [Android 16 emulator run](https://github.com/mrchimpy/faceclaw/actions/runs/
 | --- | --- | --- |
 | 1 · Fixed text | Detect eligible notification actions, review one fixed message, and submit through Android RemoteInput. | A controlled recipient gets the exact text once. Cancel, lock, stale and replay cases send nothing. Ordinary actions still work. |
 | 2 · Local dictation | Replace the fixed string with an on-device transcript. Reuse Moonshine or Whisper. Show the recipient and full draft, with Send, Re-record and Cancel. | No PC or cloud transcription. Empty, partial or canceled captures never submit. Long replies remain reviewable. |
-| 3 · G2 and R1 controls | Add hold to record, release to review and double-tap to cancel. Route voice capture to the requesting notification even when a popup owns focus. | Exercise list, tray, popup, screen changes, app switching and interruptions. No text reaches the wrong window. |
+| 3 · G2 and R1 controls | Retain the tested tap gestures. Improve action ordering and draft review. Check focus changes and interruptions. | Exercise list, tray, popup, screen changes, app switching and interruptions. No text reaches the wrong window. |
 | 4 · Bluetooth input | Prefer a working headset input, show the active source and fall back to G2 microphones when appropriate. | Verify actual audio source with headset present, absent, removed during capture and reconnected. |
 | 5 · Compatibility | Test SMS, RCS, Signal, WhatsApp and any other approved apps with inline replies. Exercise grouped threads, profile boundaries, lock policy, reconnect and stale actions. | Record results per app and OS version. Keep unsupported cases explicit. Recheck My Relay background launch and idle behavior. |
 | 6 · Optional assistance | Consider opt-in rewriting of a draft. Keep the original available and require review of any changed text. | Separate decision on privacy and providers. No automatic sending or dependency on a PC for basic replies. |
