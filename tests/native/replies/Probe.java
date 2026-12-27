@@ -12,7 +12,7 @@ public final class Probe extends Instrumentation {
     static final String TAG = "ReplyProbe";
     static final String PKG = "org.faceclaw.replyprobe";
     static final String FIELD = "fixture.unusual.result.key";
-    static final String TEXT = "FaceClaw test reply.";
+    static final String TEXT = "Here in five minutes, see you soon!";
     static final int ID = 42;
 
     public static final class Fixture extends BroadcastReceiver {
@@ -57,7 +57,7 @@ public final class Probe extends Instrumentation {
     }
 
     private Class<?> listener;
-    private Method prepare, submit;
+    private Method prepare, stage, submit;
     public void onCreate(Bundle args) { super.onCreate(args); start(); }
 
     private void post(String mode) {
@@ -82,7 +82,7 @@ public final class Probe extends Instrumentation {
             JSONObject row = current();
             if ("remove".equals(mode) && row == null) return null;
             if (row != null && mode.equals(row.optString("title"))) {
-                check(row.getJSONArray("actions").getJSONObject(0).optBoolean("testReply") == eligible, mode);
+                check(row.getJSONArray("actions").getJSONObject(0).optBoolean("voiceReply") == eligible, mode);
                 SystemClock.sleep(250);
                 return row;
             }
@@ -93,10 +93,19 @@ public final class Probe extends Instrumentation {
     private String open(JSONObject row) throws Exception {
         return (String) prepare.invoke(null, row.getString("key"), row.getString("postTime"), PKG, row.getString("title"), 0);
     }
+    private String capture(JSONObject row) throws Exception {
+        JSONObject start = new JSONObject(open(row));
+        check(start.getString("text").isEmpty(), "starts empty");
+        return start.getString("ticket");
+    }
     private String ticket(JSONObject row) throws Exception {
-        JSONObject review = new JSONObject(open(row));
-        check(TEXT.equals(review.getString("text")), "preview");
-        return review.getString("ticket");
+        String id = capture(row);
+        JSONObject review = new JSONObject((String) stage.invoke(null, id, "  Here in five\nminutes, see you soon!  "));
+        String ticket = review.getString("ticket");
+        check(!id.equals(ticket) && TEXT.equals(review.getString("text")), "frozen normalized preview");
+        check("Notification changed".equals(submit.invoke(null, id)), "spent capture cannot submit");
+        check("Notification changed".equals(stage.invoke(null, ticket, "different")), "cannot overwrite review");
+        return ticket;
     }
     private void check(boolean value, String label) {
         if (!value) throw new AssertionError(label);
@@ -106,8 +115,9 @@ public final class Probe extends Instrumentation {
         Bundle result = new Bundle();
         try {
             listener = getTargetContext().getClassLoader().loadClass("com.faceclaw.app.FaceclawMediaNotificationListenerService");
-            prepare = listener.getMethod("prepareTestReply", String.class, String.class, String.class, String.class, int.class);
-            submit = listener.getMethod("submitTestReply", String.class);
+            prepare = listener.getMethod("prepareVoiceReply", String.class, String.class, String.class, String.class, int.class);
+            stage = listener.getMethod("stageVoiceReply", String.class, String.class);
+            submit = listener.getMethod("submitVoiceReply", String.class);
             Log.i(TAG, "READY");
             fixture("plain", false);
             fixture("choices", false);
@@ -117,17 +127,30 @@ public final class Probe extends Instrumentation {
             fixture("search", false);
             fixture("untagged", true);
             JSONObject first = fixture("first", true);
+            check("Review required".equals(submit.invoke(null, capture(first))), "no send from capture");
+            check("No speech detected".equals(stage.invoke(null, capture(first), "   \n ")), "blank");
+            check("Reply too long".equals(stage.invoke(null, capture(first), "x".repeat(2001))), "oversized");
+            String aborted = capture(first);
+            listener.getMethod("cancelVoiceReply", String.class).invoke(null, aborted);
+            check("Notification changed".equals(stage.invoke(null, aborted, TEXT)), "late final after cancel");
             String canceled = ticket(first);
-            listener.getMethod("cancelTestReply", String.class).invoke(null, canceled);
+            listener.getMethod("cancelVoiceReply", String.class).invoke(null, canceled);
             check("Notification changed".equals(submit.invoke(null, canceled)), "cancel");
             String stale = ticket(first);
             JSONObject next = fixture("updated", true);
             check("Notification changed".equals(submit.invoke(null, stale)), "same-key update");
             check("Notification changed".equals(open(first)), "stale preview");
-            String removed = ticket(next);
+            String inFlight = capture(next);
+            JSONObject changed = fixture("changed", true);
+            check("Notification changed".equals(stage.invoke(null, inFlight, TEXT)), "update during recording");
+            String removed = ticket(changed);
             fixture("remove", false);
             check("Notification changed".equals(submit.invoke(null, removed)), "removed");
             JSONObject live = fixture("live", true);
+            String expired = ticket(live);
+            SystemClock.sleep(61_000);
+            String timeout = (String) submit.invoke(null, expired);
+            check("Notification changed".equals(timeout) || "Review expired".equals(timeout), "expired");
             String valid = ticket(live);
             check("Reply submitted".equals(submit.invoke(null, valid)), "submission");
             check("Notification changed".equals(submit.invoke(null, valid)), "replay");
