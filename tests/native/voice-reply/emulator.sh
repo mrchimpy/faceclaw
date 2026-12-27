@@ -15,7 +15,7 @@ zip -0qr helper.apk assets
 export PASS="$(openssl rand -hex 24)"
 trap 'rm -f speech.jks' EXIT
 keytool -genkeypair -keystore speech.jks -alias test -keyalg RSA -keysize 2048 -storepass:env PASS -keypass:env PASS -validity 2 -dname 'CN=Disposable speech fixture'
-for apk in FaceClaw-0.9.1-Reply-P2.apk aligned.apk; do
+for apk in FaceClaw-0.9.1-Reply-P2.1.apk aligned.apk; do
     "$tools/apksigner" sign --ks speech.jks --ks-pass env:PASS --out "speech-$apk" "$apk"
     adb install -g "speech-$apk"
 done

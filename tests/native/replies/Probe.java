@@ -18,6 +18,10 @@ public final class Probe extends Instrumentation {
     public static final class Fixture extends BroadcastReceiver {
         public void onReceive(Context c, Intent event) {
             String mode = event.getAction();
+            if ("read".equals(mode)) {
+                Log.i(TAG, "MARK_READ_ONLY");
+                return;
+            }
             if ("result".equals(mode)) {
                 Bundle results = RemoteInput.getResultsFromIntent(event);
                 boolean exact = results != null && TEXT.contentEquals(results.getCharSequence(FIELD, ""));
@@ -44,6 +48,14 @@ public final class Probe extends Instrumentation {
                     .setSmallIcon(android.R.drawable.ic_dialog_email).setContentTitle(mode)
                     .setContentText("Synthetic input").setCategory("search".equals(mode) ? Notification.CATEGORY_STATUS : Notification.CATEGORY_MESSAGE)
                     .addAction(action.build());
+            if ("first".equals(mode) || "untagged".equals(mode)) {
+                PendingIntent read = PendingIntent.getBroadcast(c, ID + 1, new Intent(c, Fixture.class).setAction("read"),
+                        PendingIntent.FLAG_IMMUTABLE);
+                Notification.Action.Builder mark = new Notification.Action.Builder(null,
+                        "first".equals(mode) ? "Read this" : "Mark as read", read);
+                if ("first".equals(mode)) mark.setSemanticAction(Notification.Action.SEMANTIC_ACTION_MARK_AS_READ);
+                notification.addAction(mark.build());
+            }
             try {
                 manager.notify(ID, notification.build());
             } catch (IllegalArgumentException rejected) {
@@ -125,8 +137,13 @@ public final class Probe extends Instrumentation {
             SystemClock.sleep(750);
             check("choices".equals(current().getString("title")), "immutable did not replace prior post");
             fixture("search", false);
-            fixture("untagged", true);
+            JSONObject fallback = fixture("untagged", true);
+            check(fallback.getJSONArray("actions").getJSONObject(1).optBoolean("markAsRead"), "title-based Mark as read");
             JSONObject first = fixture("first", true);
+            JSONObject mark = first.getJSONArray("actions").getJSONObject(1);
+            check(mark.optBoolean("markAsRead") && !mark.optBoolean("voiceReply"), "semantic Mark as read");
+            Method invoke = listener.getMethod("invokeNotificationAction", String.class, int.class);
+            check(Boolean.TRUE.equals(invoke.invoke(null, first.getString("key"), mark.getInt("index"))), "source read action");
             check("Review required".equals(submit.invoke(null, capture(first))), "no send from capture");
             check("No speech detected".equals(stage.invoke(null, capture(first), "   \n ")), "blank");
             check("Reply too long".equals(stage.invoke(null, capture(first), "x".repeat(2001))), "oversized");
@@ -147,12 +164,15 @@ public final class Probe extends Instrumentation {
             fixture("remove", false);
             check("Notification changed".equals(submit.invoke(null, removed)), "removed");
             JSONObject live = fixture("live", true);
-            String expired = ticket(live);
+            // A one-minute take may finish transcribing after the original
+            // 60 s expiry. Then review beyond both that and the old capture.
+            String longCapture = capture(live);
             SystemClock.sleep(61_000);
-            String timeout = (String) submit.invoke(null, expired);
-            check("Notification changed".equals(timeout) || "Review expired".equals(timeout), "expired");
-            String valid = ticket(live);
-            check("Reply submitted".equals(submit.invoke(null, valid)), "submission");
+            JSONObject review = new JSONObject((String) stage.invoke(null, longCapture, TEXT));
+            check(TEXT.equals(review.getString("text")), "final after one minute");
+            String valid = review.getString("ticket");
+            SystemClock.sleep(65_000);
+            check("Reply submitted".equals(submit.invoke(null, valid)), "submission after 65 s review");
             check("Notification changed".equals(submit.invoke(null, valid)), "replay");
             check("Already attempted".equals(open(live)), "duplicate");
             SystemClock.sleep(1500);
