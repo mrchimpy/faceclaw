@@ -1,0 +1,8 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.faceclaw.replyprobe">
+    <uses-sdk android:minSdkVersion="31" android:targetSdkVersion="36" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <application android:label="Local reply fixture">
+        <receiver android:name=".Probe$Fixture" android:exported="true" />
+    </application>
+    <instrumentation android:name=".Probe" android:targetPackage="com.faceclaw.app.reply091p1" />
+</manifest>

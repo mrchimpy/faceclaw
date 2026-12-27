@@ -1,0 +1,52 @@
+name: Verify notification reply trial
+on:
+  push:
+    branches: [feature/notification-replies-phase1]
+    paths:
+      - 'tests/native/replies/**'
+      - '.github/workflows/reply-probe.yml'
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  emulator:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 28
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Get matching Phase 1 APK and known 0.9.1 WebView test
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sudo chown "$(id -u):$(id -g)" /dev/kvm
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0'
+          gh run download 52106411912 -n FaceClaw-0.9.1-WebView-Test -D "$RUNNER_TEMP"
+          echo "3ce4a5f83be0feac19f16236320f4c3055d21594a29f4aafab9c8e45b271e64b  $RUNNER_TEMP/FaceClaw-0.9.1-WebView-Test.apk" | sha256sum -c -
+          for attempt in {1..95}; do
+            read -r run status sha <<< "$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/runs" -f branch="$GITHUB_REF_NAME" -f event=push --jq '[.workflow_runs[] | select(.path == ".github/workflows/notification-replies.yml")][0] | [.id, (.conclusion // .status), .head_sha] | @tsv')"
+            echo "Trial build $run ($sha) is $status"
+            case "$status" in
+              success)
+                git diff --exit-code "$sha" HEAD -- App_Resources app native package-lock.json .github/workflows/notification-replies.yml
+                gh run download "$run" -n FaceClaw-0.9.1-Reply-P1 -D "$RUNNER_TEMP"
+                sha256sum "$RUNNER_TEMP/FaceClaw-0.9.1-Reply-P1.apk"
+                exit 0 ;;
+              failure|cancelled|timed_out) exit 1 ;;
+            esac
+            sleep 10
+          done
+          exit 1
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: bash tests/native/replies/emulator.sh
