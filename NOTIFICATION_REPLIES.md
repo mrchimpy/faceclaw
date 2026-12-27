@@ -2,7 +2,17 @@
 
 Android trial on `feature/notification-replies-phase1`, based on [the hardware-tested 0.9.1 WebView fix](https://github.com/mrchimpy/faceclaw/commit/d34e6949bce6d30afa6e0d882ee13128d6d92098). The change lives in the phone host. It leaves the glasses firmware, My Relay plugin, and relay companion untouched.
 
-**Phase 1 is ready for device testing.** [Run the G2 and R1 protocol](tests/native/NotificationReplies.md) before extending the reply path.
+**Phase 1 passed the core hardware trial on December 27, 2026.** The operator verified fixed-text replies on the OnePlus 15 with G2 and R1. These letters follow the short field checklist. The [extended protocol](tests/native/NotificationReplies.md) uses different letters for later checks.
+
+| Field check | Operator observation |
+| --- | --- |
+| A · Detection | Pass. The test action appeared. |
+| B · Cancellation | Pass. Both cancellation paths worked. |
+| C · Transmission | Pass. The outgoing message appeared in Google Messages. |
+| D · Phone dismissal | Pass. Dismissing the notification on the phone closed it on the glasses. Preserve this behavior. |
+| E · Recipient verification | Pass. Recipients confirmed delivery over both SMS and Discord. |
+
+The operator did not report separate lock, expiry, duplicate, same-key replacement or RCS tests. Keep these as follow-up checks.
 
 ## Trial build record
 
@@ -16,7 +26,7 @@ Android trial on `feature/notification-replies-phase1`, based on [the hardware-t
 
 TypeScript and changed-file lint passed. All 37 notification-related tests passed, including six new Phase 1 tests. The full test run had 1,404 passes, 6 skips and 11 iOS Glanceboard failures. All 11 also failed on the unchanged 0.9.1 parent because its test harness lacks a stub for `./ring-connection`.
 
-The [Android 16 emulator run](https://github.com/mrchimpy/faceclaw/actions/runs/52129613671) passed. The distributed APK reached onboarding alongside WebView Test. In the instrumented copy, the local receiver got **FaceClaw test reply.** exactly once. The probe checked plain, choice-only and non-message actions, untagged messages, Android's rejection of an immutable action, cancellation, same-key replacement, removal and duplicate attempts. Physical G2/R1 controls, phone lock and expiration, and actual messaging-app delivery still need the device protocol.
+The [Android 16 emulator run](https://github.com/mrchimpy/faceclaw/actions/runs/52129613671) passed. The distributed APK reached onboarding alongside WebView Test. In the instrumented copy, the local receiver got **FaceClaw test reply.** exactly once. The probe checked plain, choice-only and non-message actions, untagged messages, Android's rejection of an immutable action, cancellation, same-key replacement, removal and duplicate attempts.
 
 ## Roadmap
 
