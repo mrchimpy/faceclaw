@@ -34,6 +34,10 @@ jobs:
         run: |
           set -euo pipefail
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0' 'cmake;3.22.1' 'ndk;28.2.13676358'
+          test -f "$ANDROID_HOME/platforms/android-36/android.jar"
+          test -x "$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          test -x "$ANDROID_HOME/ndk/28.2.13676358/ndk-build"
+          javac -version
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
           npm install --prefix "$RUNNER_TEMP/cli" --no-audit --no-fund nativescript@9.2.2
           echo "$RUNNER_TEMP/cli/node_modules/.bin" >> "$GITHUB_PATH"
@@ -41,6 +45,10 @@ jobs:
           mkdir -p "$HOME/.gradle"
           printf '%s\n' 'org.gradle.jvmargs=-Xmx5g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8' 'org.gradle.workers.max=3' >> "$HOME/.gradle/gradle.properties"
       - name: Build an isolated ARM64 phone APK with a disposable test key
+        env:
+          # The CLI's workstation check requires an emulator even for an
+          # offline build. The SDK, NDK and JDK are checked above instead.
+          NS_SKIP_ENV_CHECK: '1'
         run: |
           set -euo pipefail
           # Keep the Java, Kotlin and JNI namespaces intact. Only the test APK
