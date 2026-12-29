@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.faceclaw.asrprobe">
     <uses-sdk android:minSdkVersion="31" android:targetSdkVersion="36" />
     <application android:label="Local speech fixture" />
-    <instrumentation android:name=".AsrProbe" android:targetPackage="com.faceclaw.app.bt091t1" />
+    <instrumentation android:name=".AsrProbe" android:targetPackage="com.faceclaw.app.bt091t11" />
 </manifest>

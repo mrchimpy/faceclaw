@@ -9,7 +9,7 @@ const text = 'Here in five minutes, see you soon!';
 const send = ['scroll-down', 'click'];
 
 // Use the real notification parser, bridge, menu, and detail layer. No phone or app account needed.
-function scenario({ eligible = true, prepare, stage, submit, micError, viewport = bordered(480, 168), origin = 'notifications-list' } = {}) {
+function scenario({ eligible = true, packageName = 'org.fixture', prepare, stage, submit, micError, viewport = bordered(480, 168), origin = 'notifications-list' } = {}) {
   const events = [], labels = [];
   const takes = [], timers = new Map();
   const state = { gone: false, time: 1798344000123, actions: [
@@ -17,7 +17,7 @@ function scenario({ eligible = true, prepare, stage, submit, micError, viewport 
   ] };
   const native = {
     getActiveNotificationsJson: () => JSON.stringify(state.gone ? [] : [{
-      key: 'fixture', appName: 'Inbox', packageName: 'org.fixture', title: 'Chat A', postTime: state.time,
+      key: 'fixture', appName: 'Inbox', packageName, title: 'Chat A', postTime: state.time,
       actions: state.actions,
     }]),
     prepareVoiceReply(...args) {
@@ -79,7 +79,7 @@ function scenario({ eligible = true, prepare, stage, submit, micError, viewport 
   };
 }
 
-const open = ['click'];
+const open = ['scroll-down', 'click'];
 
 test('a Bluetooth handoff updates the source and retains the same draft and controls', async () => {
   const s = scenario();
@@ -164,7 +164,7 @@ test('double-tap or dismissal during automatic transcription prevents a late dra
 
 test('double-tap stops capture, drops late callbacks and a canceled review cannot send', async () => {
   const s = scenario({ origin: 'new-notification-modal' });
-  await s.input(...open, 'double-click', ...open);
+  await s.input(...open, 'double-click', 'click');
   s.takes[0]('final', 'too late');
   await s.dictate();
   s.paint();
@@ -260,37 +260,68 @@ test('review sets no timer, keeps Send selected across repaints and closes immed
   }
 });
 
-test('message menu defaults to Voice reply, uses app read index, and keeps Back distinct from Dismiss', async () => {
-  for (let pos = 0; pos < 4; pos++) {
-    const s = scenario({ origin: 'new-notification-modal' });
+const mute = "Don't show on glasses again";
+const origins = ['new-notification-modal', 'notifications-list', 'notification-tray'];
+const menuLabels = s => s.paint().slice(3).join(' '); // The long source action wraps.
+
+test('Dismiss, Voice reply, Mark as read, source filter and Back have the same order and targets in all hosts', async () => {
+  for (const origin of origins) for (let pos = 0; pos < 5; pos++) {
+    const s = scenario({ origin, viewport: bordered(480, 270) });
     s.state.actions.unshift(
       { index: 0, title: 'Unrelated action', enabled: true },
       { index: 2, title: 'Read this', enabled: true, markAsRead: true },
     );
-    const labels = s.paint();
-    assert.deepEqual(labels.slice(-4), ['Voice reply', 'Mark as read', 'Back', 'Dismiss']);
-    assert.ok(!labels.includes('Unrelated action'));
+    assert.equal(menuLabels(s), ['Dismiss', 'Voice reply', 'Mark as read', mute, 'Back'].join(' '));
     await s.input(...Array(pos).fill('scroll-down'));
     s.paint();
     await s.input('click');
-    if (pos === 0) assert.equal(s.events[0][0], 'prepare');
-    if (pos === 1) assert.deepEqual(s.events, [['ordinary', 'fixture', 2]]);
-    if (pos === 2) assert.deepEqual(s.events, [['close']]);
-    if (pos === 3) assert.deepEqual(s.events, [['dismiss', 'fixture'], ['close']]);
+    if (pos === 0) assert.deepEqual(s.events, [['dismiss', 'fixture'], ['close']]);
+    if (pos === 1) assert.deepEqual(s.events, [['prepare', 'fixture', '1798344000123', 'org.fixture', 'Chat A', 3]]);
+    if (pos === 2) assert.deepEqual(s.events, [['ordinary', 'fixture', 2]]);
+    if (pos === 3) {
+      assert.deepEqual(s.events, [['dismiss', 'fixture']]);
+      assert.ok(s.paint().includes('Turn off popups'));
+      await s.input('click');
+      assert.deepEqual(s.events.at(-1), ['close']);
+    }
+    if (pos === 4) assert.deepEqual(s.events, [['close']]);
   }
 });
 
-test('unavailable read action is omitted and a changed action list cannot turn Back into Dismiss', async () => {
-  const s = scenario();
+test('a changed action list never converts a pending tap on Back into Dismiss', async () => {
+  const s = scenario({ viewport: bordered(480, 270) });
   s.state.actions.unshift({ index: 0, title: 'Read', enabled: true, markAsRead: true });
   s.paint();
-  await s.input('scroll-down', 'scroll-down');
+  await s.input(...Array(4).fill('scroll-down'));
   s.state.actions[0].enabled = false;
   await s.input('click');
   assert.deepEqual(s.events, []);
-  assert.deepEqual(s.paint().slice(-3), ['Voice reply', 'Back', 'Dismiss']);
-  await s.input('click');
+  assert.equal(menuLabels(s), ['Dismiss', 'Voice reply', mute, 'Back'].join(' '));
+  await s.input(...open);
   assert.equal(s.events[0][0], 'prepare');
+});
+
+test('notifications without reply keep other actions between Dismiss and the two footer items', async () => {
+  for (const origin of origins) {
+    const s = scenario({ origin, eligible: false, viewport: bordered(480, 270) });
+    s.state.actions.push({ index: 9, title: 'Save', enabled: true });
+    assert.equal(menuLabels(s), ['Dismiss', 'Answer', 'Save', mute, 'Back'].join(' '));
+    await s.input('scroll-down', 'scroll-down', 'click');
+    assert.deepEqual(s.events, [['ordinary', 'fixture', 9]]);
+    const simple = scenario({ origin });
+    simple.state.actions = [];
+    assert.equal(menuLabels(simple), ['Dismiss', mute, 'Back'].join(' '));
+    await simple.input('click');
+    assert.deepEqual(simple.events, [['dismiss', 'fixture'], ['close']]);
+  }
+});
+
+test('a missing app identifier omits the unusable filter but keeps Back last', async () => {
+  const s = scenario({ packageName: '' });
+  s.state.actions = [];
+  assert.equal(menuLabels(s), 'Dismiss Back');
+  await s.input('scroll-down', 'click');
+  assert.deepEqual(s.events, [['close']]);
 });
 
 test('Cancel is first on a short review and returns to Voice reply', async () => {

@@ -1,7 +1,7 @@
-name: BT1 Android host tests
+name: BT1.1 Android host tests
 on:
   push:
-    branches: [feature/bluetooth-microphone-bt1]
+    branches: [feature/notification-menu-bt1-1]
     paths:
       - 'tests/kotlin/**'
       - 'native/kotlin/**'

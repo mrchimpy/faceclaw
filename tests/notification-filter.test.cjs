@@ -150,11 +150,15 @@ test('a notification the switcher selected reports back and dismissal to it, and
   const app = ui();
   const labels = (image) => image.texts.map(({ text }) => text);
   assert.ok(labels(app.paint(app.tray)).includes('Back'));
-  assert.ok(!labels(app.paint(app.tray)).some((text) => text.includes("Don't show")));
+  assert.ok(labels(app.paint(app.tray)).join(' ').includes("Don't show on glasses again"));
   await app.input(app.tray, 'double-click');
+  await app.input(app.tray, 'scroll-down');
+  await app.input(app.tray, 'scroll-down');
   await app.input(app.tray, 'click');
   assert.deepEqual(app.trayCloses, [false, false]);
-  await app.input(app.tray, 'scroll-down');
+  assert.equal(app.dismissals(), 0);
+  await app.input(app.tray, 'scroll-up');
+  await app.input(app.tray, 'scroll-up');
   const last = app.paint(app.tray);
   await app.input(app.tray, 'click');
   assert.equal(app.dismissals(), 1);
@@ -169,9 +173,23 @@ test('a notification the switcher selected reports back and dismissal to it, and
   assert.deepEqual(again.drawList, last.drawList);
 });
 
+test('the tray closes a removed notification after the source prompt and only explicit confirmation mutes', async () => {
+  for (const choice of ['cancel', 'back', 'confirm']) {
+    const app = ui();
+    await app.input(app.tray, 'scroll-down');
+    await app.input(app.tray, 'click');
+    assert.equal(app.dismissals(), 1);
+    assert.ok(app.paint(app.tray).texts.some(({ text }) => text.includes('Mail')));
+    assert.deepEqual(app.trayCloses, []);
+    if (choice === 'confirm') await app.input(app.tray, 'scroll-down');
+    await app.input(app.tray, choice === 'back' ? 'double-click' : 'click');
+    assert.equal(app.prefs.shouldShowNotificationOnGlasses(mail.packageName), choice !== 'confirm');
+    assert.deepEqual(app.trayCloses, [true]);
+  }
+});
+
 test('popup dismisses before confirmation; confirming disables the source even after the notification disappears', async () => {
   const app = ui();
-  await app.input(app.popup, 'scroll-down');
   await app.input(app.popup, 'scroll-down');
   await app.input(app.popup, 'click');
   assert.equal(app.dismissals(), 1);
@@ -188,7 +206,6 @@ test('popup dismisses before confirmation; confirming disables the source even a
 test('cancel and back dismiss the popup without changing source preferences', async () => {
   for (const cancel of ['click', 'double-click']) {
     const app = ui();
-    await app.input(app.popup, 'scroll-down');
     await app.input(app.popup, 'scroll-down');
     await app.input(app.popup, 'click');
     await app.input(app.popup, cancel);
@@ -216,7 +233,6 @@ test('filter toggles persist after notifications disappear and discovers new sou
 test('popup action wraps fully and stays visible with small and large fonts', async () => {
   for (const size of [12, 20]) {
     const app = ui(size);
-    await app.input(app.popup, 'scroll-down');
     await app.input(app.popup, 'scroll-down');
     const image = app.paint(app.popup);
     assert.ok(image.texts.map(({ text }) => text).join(' ').includes("Don't show on glasses again"));
