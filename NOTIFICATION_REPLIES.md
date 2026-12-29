@@ -1,5 +1,39 @@
 # Notification replies for FaceClaw
 
+## BT1.1 · Dismiss first in notification menus
+
+[Install and test on the G2 and R1](tests/native/NotificationMenuBT11.md) · [Menu branch](https://github.com/mrchimpy/faceclaw/tree/feature/notification-menu-bt1-1) · [BT1 field result](https://github.com/mrchimpy/faceclaw/commit/be2dffea01c55a6fa69eb4923bf074670a9f2c3f)
+
+**December 29, 2026 · G2 field test pending.** The popup, notification list and tray now use the same detail menu. A new notification opens with **Dismiss** highlighted. Scroll down once to reply to a supported message. Double-tap in the detail menu to leave the notification on the phone.
+
+| Position | Action | Effect |
+| --- | --- | --- |
+| First | **Dismiss** | A single tap asks Android to clear the current notification. |
+| Second, when supported | **Voice reply** | Starts dictation. Cancel returns focus to Voice reply. |
+| Middle | **Mark as read** | Uses the messaging app’s read action if available. On posts without a reply shortcut, the original app actions stay in the middle with their Android action indices. |
+| Second to last | **Don't show on glasses again** | Appears when the source app is known. Clears the current notification immediately. Choose Cancel to keep future popups or Turn off popups to mute this app. Restore them in Notifications → Notification filter. |
+| Last | **Back** | Closes the detail view without dismissing the notification. |
+
+The microphone selector, 90-second recording limit, untimed review and explicit Send are unchanged. Review still opens on **Cancel**, followed by **Send** and **Re-record**. BT1.1 installs beside BT1 with its own permissions, preferences and models. Use one host at a time.
+
+### Android trial and verification
+
+| Item | Value |
+| --- | --- |
+| App | FaceClaw BT1.1, `com.faceclaw.app.bt091t11`, `0.9.1-bt.1.1`, ARM64, separate trial signer |
+| Source | [4b3631f](https://github.com/mrchimpy/faceclaw/commit/4b3631fb4c0946ca7bc56fe81c64de75590eb78e) · [Build and signing checks](https://github.com/mrchimpy/faceclaw/actions/runs/52593686596) · [Test changes](https://github.com/mrchimpy/faceclaw/commit/a65c1f05fbf6d09fa356ef50009db85f4f208ae0) |
+| Test package | `FaceClaw-0.9.1-BT1.1.zip` contains `FaceClaw-0.9.1-BT1.1.apk` and `FaceClaw-BT1.1-Test-Protocol.pdf` |
+| Distribution ZIP SHA-256 | `8e87512fc25914717ae518280a905cf6f27be647fca2f30b84419325281a973e` |
+| APK SHA-256 | `0b5f46fccb48beaecbdd18cd3fa6deca8342c7db695323a1bff74c6bdd7bf9e4` |
+| Signer SHA-256 | `c2c1d9cd513fe96e3adb73ebc7c4f3ce3fd9f653aa038e13eecc635d91498b30` |
+
+- TypeScript and lint on the changed code passed. All 64 focused notification and reply checks passed. The full JavaScript run had 1,437 passes, six skips and the same 11 iOS Glanceboard failures as the BT1 baseline, which lacks a test double for `./ring-connection`.
+- [Android host tests](https://github.com/mrchimpy/faceclaw/actions/runs/52594020766) passed 412 of 412. Local previews used a sample notification in the production renderer at six combinations of display size and font. In the smallest view with the largest font, the selected filter label wraps onto three lines and Back scrolls into view.
+- The GitHub artifact, signed APK and signing certificate matched their recorded hashes. The APK passed signature, alignment and native library checks. Extracting the distribution ZIP reproduced the APK and field guide byte for byte.
+- With the notification detail module extracted from the signed APK and Android callbacks simulated, the reply and filter suites passed all 28 tests. All 36 rendered frames matched the source previews across the six layouts, including every selected row and an alert without app actions.
+- The [Android 16 notification check](https://github.com/mrchimpy/faceclaw/actions/runs/52594020927) launched the signed BT1.1 app beside BT1. With a temporary instrumented copy, Mark as read invoked only its own action. The local receiver got the reviewed text exactly once after a simulated 147-second capture and processing window followed by 65 seconds of review. Canceled, changed, removed and duplicate attempts were rejected. No external message was sent.
+- The [Android 16 speech check](https://github.com/mrchimpy/faceclaw/actions/runs/52594020577) used an instrumented copy of the matching APK. Two attempts without a headset left the audio mode unchanged and returned no phone source. Moonshine and Whisper each recognized a synthetic replay with one final transcript. Physical headset pickup on BT1.1 still needs field testing.
+
 ## BT1 · Bluetooth microphone on P2.2
 
 [Install and test on the G2 and R1](tests/native/BluetoothMicBT1.md) · [BT1 branch](https://github.com/mrchimpy/faceclaw/tree/feature/bluetooth-microphone-bt1) · [Tested P2.2 parent](https://github.com/mrchimpy/faceclaw/commit/2716b5c78d4494269cc5fd01cf7d71eb75df0c93)
@@ -219,6 +253,7 @@ The [Android 16 emulator run](https://github.com/mrchimpy/faceclaw/actions/runs/
 | 2.2 · Automatic review | Allow 90 seconds from Listening. Stop and preserve the final transcript for review at the limit. Keep explicit Send and the tested gesture layout. | Overall G2 field pass reported December 27, 2026. [Checks A–E](tests/native/VoiceReplyP22.md) cover the final words, extended review, early finish, cancellation and one delivery per approved reply. |
 | 3 · G2 and R1 controls | Keep the tested tap gestures. Check focus changes and interruptions. | Exercise list, tray, popup, screen changes, app switching and interruptions. No text reaches the wrong window. |
 | 4 · Bluetooth input · BT1 trial | Added the shared Prefer Bluetooth and G2 only controls to native Android G2 speech. P2.2 gestures are unchanged. | Bluetooth recording passed across the voice inputs tested on December 28. [Field checks](tests/native/BluetoothMicBT1.md) still cover forced G2, fallback, recovery, timing and delivery. |
+| 4.1 · Notification menu · BT1.1 | Put Dismiss first, Voice reply second when supported, the app filter next to last and Back last. | [G2 checks A–D](tests/native/NotificationMenuBT11.md) pending for dismissal, dictation, navigation and app filtering. |
 | 5 · Compatibility | Test SMS, RCS, Signal, WhatsApp and any other approved apps with inline replies. Exercise grouped threads, profile boundaries, lock policy, reconnect and stale actions. | Record results per app and OS version. Keep unsupported cases explicit. Recheck My Relay background launch and idle behavior. |
 | 6 · Optional assistance | Consider opt-in rewriting of a draft. Keep the original available and require review of any changed text. | Separate decision on privacy and providers. No automatic sending or dependency on a PC for basic replies. |
 
