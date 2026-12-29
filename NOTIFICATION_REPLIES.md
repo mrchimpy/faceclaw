@@ -4,7 +4,9 @@
 
 [Install and test on the G2 and R1](tests/native/BluetoothMicBT1.md) · [BT1 branch](https://github.com/mrchimpy/faceclaw/tree/feature/bluetooth-microphone-bt1) · [Tested P2.2 parent](https://github.com/mrchimpy/faceclaw/commit/2716b5c78d4494269cc5fd01cf7d71eb75df0c93)
 
-**December 27, 2026.** The operator reported that P2.2 continued to work throughout the day. BT1 builds directly on that version. Physical Bluetooth pickup, fallback timing and headset compatibility still need field verification. The P2.2 branch and My Relay are unchanged.
+**December 28, 2026 · Bluetooth recording passed on hardware.** On the OnePlus 15 and G2, the operator confirmed that Bluetooth recorded correctly across all native voice inputs tested with **Prefer Bluetooth** selected. This confirms headset pickup on that setup. G2 only with a connected headset, fallback without a headset, mid-take handoff and transcript preservation, reconnection and media audio restoration still await separate results.
+
+BT1 builds directly on P2.2, which the operator reported worked throughout the day on December 27. The P2.2 branch and My Relay are unchanged.
 
 Choose **Settings → Voice → Microphone** on the glasses or **gear → Microphone** under the phone mirror. **Prefer Bluetooth** is the default. **G2 only** skips headset routing. Both controls update one saved Android setting, applied when starting a new voice session. Stop continuous capture before changing the source if you want to test it immediately.
 
@@ -216,7 +218,7 @@ The [Android 16 emulator run](https://github.com/mrchimpy/faceclaw/actions/runs/
 | 2.1 · Reply menus and timing | Preserve the P2 tap gestures. Put Voice reply first and Send one step below Cancel. Allow 60 seconds to record, unlimited review and immediate return after submission. | [Run A–E](tests/native/VoiceReplyP21.md) on the G2 with SMS and Discord. Verify expiry never sends, phone dismissal still closes the draft and there is one delivery per approved reply. |
 | 2.2 · Automatic review | Allow 90 seconds from Listening. Stop and preserve the final transcript for review at the limit. Keep explicit Send and the tested gesture layout. | Overall G2 field pass reported December 27, 2026. [Checks A–E](tests/native/VoiceReplyP22.md) cover the final words, extended review, early finish, cancellation and one delivery per approved reply. |
 | 3 · G2 and R1 controls | Keep the tested tap gestures. Check focus changes and interruptions. | Exercise list, tray, popup, screen changes, app switching and interruptions. No text reaches the wrong window. |
-| 4 · Bluetooth input · BT1 trial | Added the shared Prefer Bluetooth and G2 only controls to native Android G2 speech. P2.2 gestures are unchanged. | [Run BT1 A–F](tests/native/BluetoothMicBT1.md) on hardware to check actual pickup, mid-take fallback, timing, recovery and delivery. |
+| 4 · Bluetooth input · BT1 trial | Added the shared Prefer Bluetooth and G2 only controls to native Android G2 speech. P2.2 gestures are unchanged. | Bluetooth recording passed across the voice inputs tested on December 28. [Field checks](tests/native/BluetoothMicBT1.md) still cover forced G2, fallback, recovery, timing and delivery. |
 | 5 · Compatibility | Test SMS, RCS, Signal, WhatsApp and any other approved apps with inline replies. Exercise grouped threads, profile boundaries, lock policy, reconnect and stale actions. | Record results per app and OS version. Keep unsupported cases explicit. Recheck My Relay background launch and idle behavior. |
 | 6 · Optional assistance | Consider opt-in rewriting of a draft. Keep the original available and require review of any changed text. | Separate decision on privacy and providers. No automatic sending or dependency on a PC for basic replies. |
 
