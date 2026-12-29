@@ -283,6 +283,7 @@ export class SingleNotificationLayer implements Layer {
 
   replyInProgress(): boolean { return this.reply !== null; }
 
+  /** Keep Voice reply selected so another tap after Cancel cannot dismiss the message. */
   cancelReply(status = ""): void {
     const draft = this.reply;
     this.reply = null;
@@ -290,7 +291,6 @@ export class SingleNotificationLayer implements Layer {
     if (!draft) return;
     cancelVoiceReply(draft.ticket);
     draft.mic?.cancel();
-    this.detailMenu.setItems(this.detailMenu.items, 0);
   }
 
   onRemoved(): void { this.cancelReply(); }
@@ -298,7 +298,7 @@ export class SingleNotificationLayer implements Layer {
   // A same-key update may reorder actions or remove Mark as read. Never
   // transfer a pending tap to a different action at the same row number.
   private updateDetailMenu(notification: AndroidNotification): boolean {
-    const items = buildDetailMenu(notification, this.options.origin);
+    const items = buildDetailMenu(notification);
     const revision = JSON.stringify([notification.postTime, items]);
     const changed = !!this.detailRevision && revision !== this.detailRevision;
     this.detailRevision = revision;
@@ -337,7 +337,7 @@ export class SingleNotificationLayer implements Layer {
     if (this.replyStatus) {
       if (event.type === "click" || event.type === "double-click") {
         this.replyStatus = "";
-        this.close(ctx, !readActiveNotifications(ALL_NOTIFICATIONS).some((n) => n.key === this.notificationKey));
+        this.closeAfterAction(ctx);
       }
       return;
     }
@@ -359,7 +359,7 @@ export class SingleNotificationLayer implements Layer {
             this.reply = null;
             const result = submitVoiceReply(draft.ticket);
             if (result === "Reply submitted") {
-              this.close(ctx, !readActiveNotifications(ALL_NOTIFICATIONS).some((n) => n.key === this.notificationKey));
+              this.closeAfterAction(ctx);
             } else {
               this.replyStatus = result;
             }
@@ -373,7 +373,7 @@ export class SingleNotificationLayer implements Layer {
     }
     if (this.confirmation) {
       const { menu } = this.confirmation;
-      if (event.type === "double-click") this.close(ctx);
+      if (event.type === "double-click") this.closeAfterAction(ctx);
       else if (event.type === "click") menu.selectedItem?.run(ctx);
       else await menu.handleInput(event);
       return;
@@ -413,15 +413,15 @@ export class SingleNotificationLayer implements Layer {
       dismissNotification(this.notificationKey);
       this.closeUnavailableNotification(ctx);
     } else if (item.kind === "disable-source") {
-      // Keep the modal alive for confirmation even after Android removes the notification.
+      // Keep the detail view alive for confirmation even after Android removes the notification.
       this.confirmation = {
         source: notification,
         menu: new Menu<ConfirmationItem>({
           items: [
-            { label: "Cancel", run: (runCtx) => this.close(runCtx) },
+            { label: "Cancel", run: (runCtx) => this.closeAfterAction(runCtx) },
             { label: "Turn off popups", run: (runCtx) => {
               setNotificationSourceEnabled(notification, false);
-              this.close(runCtx);
+              this.closeAfterAction(runCtx);
             } },
           ],
           wrap: true,
@@ -565,6 +565,12 @@ export class SingleNotificationLayer implements Layer {
       image.drawText(font, promptX, top + index * lineStep(font), text, 210);
     }
     return image;
+  }
+
+  /** A tray selection can outlive the post while the source confirmation is open. */
+  private closeAfterAction(ctx: LayerContext): void {
+    this.confirmation = null;
+    this.close(ctx, !readActiveNotifications(ALL_NOTIFICATIONS).some((n) => n.key === this.notificationKey));
   }
 
   /** Leave the detail view, whatever hosts it. */
@@ -855,28 +861,23 @@ export function createNotificationActionMenu<T extends { label: string }>(wraps:
   });
 }
 
-function buildDetailMenu(notification: AndroidNotification, origin: SingleNotificationLayerOrigin): DetailMenuItem[] {
+function buildDetailMenu(notification: AndroidNotification): DetailMenuItem[] {
+  const items: DetailMenuItem[] = [{ kind: "dismiss", label: notification.dismissLabel || "Dismiss" }];
   const reply = notification.actions.find((action) => action.voiceReply && action.enabled);
   if (reply) {
     // Display only the messaging shortcuts on replyable posts. Keep Android's
     // original action indices, even when the source put Mark as read first.
     const read = notification.actions.find((action) => action.markAsRead && action.enabled && !action.voiceReply);
-    const items: DetailMenuItem[] = [{ kind: "action", label: "Voice reply", action: reply }];
+    items.push({ kind: "action", label: "Voice reply", action: reply });
     if (read) items.push({ kind: "action", label: "Mark as read", action: read });
-    items.push({ kind: "back", label: "Back" }, { kind: "dismiss", label: "Dismiss" });
-    return items;
+  } else {
+    for (const action of notification.actions) {
+      items.push({ kind: "action", label: action.enabled ? action.title : `${action.title} (unavailable)`, action });
+    }
   }
-  return [
-    { kind: "back", label: "Back" },
-    ...notification.actions.map((action): DetailMenuItem => ({
-      kind: "action",
-      label: action.enabled ? action.title : `${action.title} (unavailable)`,
-      action,
-    })),
-    { kind: "dismiss", label: notification.dismissLabel || "Dismiss" },
-    ...(origin === "new-notification-modal" && notification.packageName
-      ? [{ kind: "disable-source" as const, label: "Don't show on glasses again" }] : []),
-  ];
+  if (notification.packageName) items.push({ kind: "disable-source", label: "Don't show on glasses again" });
+  items.push({ kind: "back", label: "Back" });
+  return items;
 }
 
 function primaryNotificationBody(notification: AndroidNotification): string {
