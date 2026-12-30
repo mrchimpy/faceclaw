@@ -1,5 +1,30 @@
 # Notification replies for FaceClaw
 
+## BT1.3 · Skip empty Android message cards
+
+**December 30, 2026 · Initial G2 test passed.** The tester reported that the fix appears to work. Individual app results and the full dismissal sequence remain unconfirmed.
+
+Built from [BT1.2](https://github.com/mrchimpy/faceclaw/commit/e4e7101e24543316f2580be1f592175b150346d0). FaceClaw now skips empty group summaries and empty message placeholders across Android apps without canceling them on the phone. It checks again when Android updates a notification. Cards with content, actions or media remain eligible. An unmarked blank post may still appear. Menu order, gestures, mic routing and lock checks are unchanged.
+
+### BT1.3 verification
+
+- All 64 focused tests passed locally. In a separate replay with simulated Android callbacks, 23 checks passed against the signed APK’s bundled notification code. Three of those checks failed against BT1.2.
+- Verified the trial signature, alignment, eight ARM64 libraries, reply metadata and package `com.faceclaw.app.bt091t13`. Permissions match BT1.2 after accounting for the app ID. The hashes below identify the locally signed trial. Rebuilds use a fresh test key.
+
+| File | SHA-256 |
+| --- | --- |
+| `FaceClaw-0.9.1-BT1.3.apk` | `83846d04f3d78039de4d687f7b64d23e4b58f6afb6963432b71c312db1ba0142` |
+| `FaceClaw-0.9.1-BT1.3.zip` | `e96bab4cbf91f3efb44530ee67c75ec3e957a833e298b2a3de68c91303f3653d` |
+
+### G2 field checks
+
+1. Receive a fresh KakaoTalk message, then repeat with SMS or Discord. Look for the message and available actions on the first card.
+2. Receive messages from two conversations. Double-tap to close one. Confirm both remain on the phone.
+3. Choose **Voice reply**, dictate, tap to review and choose **Cancel**. Nothing should send.
+4. Clear a test message on the phone and check that its G2 card closes. Dismiss another test message on the glasses and check that unrelated conversations remain.
+
+If a blank card returns, double-tap or choose **Back**. Avoid **Dismiss** on that card. Record the app, lock state and which card appeared next without including private message text.
+
 ## BT1.2 · Voice replies while the phone is locked
 
 [G2 test steps](tests/native/WornVoiceRepliesBT12.md) · [Trial branch](https://github.com/mrchimpy/faceclaw/tree/feature/worn-voice-replies-bt1-2) · [BT1.1 parent](https://github.com/mrchimpy/faceclaw/commit/2beb1efbb29a3adf67e9670f48bd7388418c5386)
