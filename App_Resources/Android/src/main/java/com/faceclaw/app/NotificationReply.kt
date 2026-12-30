@@ -30,7 +30,7 @@ internal object NotificationReply {
     private data class Target(
         val key: String, val postTime: Long, val pkg: String, val title: String,
         val shortcut: String?, val index: Int, val label: String, val resultKey: String,
-        val intent: PendingIntent
+        val intent: PendingIntent, val authenticationRequired: Boolean
     )
     private data class Review(val ticket: String, val target: Target, val captureDeadline: Long?, val text: String?)
     private var review: Review? = null
@@ -65,13 +65,13 @@ internal object NotificationReply {
             ?: n.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
         if (title.isBlank()) return null
         return Target(sbn.key, sbn.postTime, sbn.packageName, title, n.shortcutId, index,
-            action.title.toString(), field.resultKey, action.actionIntent) to field
+            action.title.toString(), field.resultKey, action.actionIntent, action.isAuthenticationRequired) to field
     }
 
-    private fun locked(service: FaceclawMediaNotificationListenerService): Boolean {
+    private fun locked(service: FaceclawMediaNotificationListenerService, target: Target, wornAndUnlocked: Boolean): Boolean {
         val guard = service.getSystemService(KeyguardManager::class.java) ?: return true
-        // The trial requires an unlocked phone even if the app didn't require authentication.
-        return guard.isDeviceLocked || guard.isKeyguardLocked
+        // Only relax our own lock check. An action requiring authentication still needs the phone.
+        return (guard.isDeviceLocked || guard.isKeyguardLocked) && (!wornAndUnlocked || target.authenticationRequired)
     }
 
     // The watchdog covers microphone startup and finalization only. Staging
@@ -86,13 +86,13 @@ internal object NotificationReply {
 
     @Synchronized
     fun prepare(service: FaceclawMediaNotificationListenerService?, key: String, postTime: String,
-                pkg: String, title: String, index: Int): String {
+                pkg: String, title: String, index: Int, wornAndUnlocked: Boolean): String {
         review = null
         return try {
             if (service == null) return STALE
-            if (locked(service)) return LOCKED
             val sbn = service.replySource(key) ?: return STALE
             val original = target(sbn, index)?.first ?: return STALE
+            if (locked(service, original, wornAndUnlocked)) return LOCKED
             if (original.postTime.toString() != postTime || original.pkg != pkg || original.title != title) return STALE
             if (attempted[key] == original.postTime) return ALREADY
             remember(original)
@@ -103,13 +103,13 @@ internal object NotificationReply {
 
     /** A capture ticket cannot send. Exchange it once for a frozen review. */
     @Synchronized
-    fun stage(service: FaceclawMediaNotificationListenerService?, ticket: String, finalText: String): String {
+    fun stage(service: FaceclawMediaNotificationListenerService?, ticket: String, finalText: String, wornAndUnlocked: Boolean): String {
         val capture = review?.takeIf { it.ticket == ticket && it.text == null } ?: return STALE
         review = null
         return try {
             val deadline = capture.captureDeadline ?: return STALE
             if (service == null || SystemClock.elapsedRealtime() >= deadline) return STALE
-            if (locked(service)) return LOCKED
+            if (locked(service, capture.target, wornAndUnlocked)) return LOCKED
             val sbn = service.replySource(capture.target.key) ?: return STALE
             if (target(sbn, capture.target.index)?.first != capture.target) return STALE
             val draft = finalText.trim().replace(Regex("""\s+"""), " ")
@@ -122,7 +122,7 @@ internal object NotificationReply {
     }
 
     @Synchronized
-    fun submit(service: FaceclawMediaNotificationListenerService?, ticket: String): String {
+    fun submit(service: FaceclawMediaNotificationListenerService?, ticket: String, wornAndUnlocked: Boolean): String {
         val current = review?.takeIf { it.ticket == ticket } ?: return STALE
         review = null
         val draft = current.text ?: return "Review required"
@@ -132,7 +132,7 @@ internal object NotificationReply {
             val sbn = service.replySource(original.key) ?: return STALE
             val (live, field) = target(sbn, original.index) ?: return STALE
             if (live != original) return STALE
-            if (locked(service)) return LOCKED
+            if (locked(service, live, wornAndUnlocked)) return LOCKED
             if (attempted[live.key] == live.postTime) return ALREADY
             val fill = Intent()
             RemoteInput.addResultsToIntent(arrayOf(field), fill, Bundle().apply { putCharSequence(field.resultKey, draft) })

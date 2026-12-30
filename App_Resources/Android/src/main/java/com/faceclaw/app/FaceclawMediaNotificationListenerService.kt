@@ -460,14 +460,16 @@ class FaceclawMediaNotificationListenerService : NotificationListenerService() {
         }
 
         @JvmStatic
-        fun prepareVoiceReply(key: String, postTime: String, pkg: String, title: String, index: Int): String =
-            NotificationReply.prepare(activeService, key, postTime, pkg, title, index)
+        fun prepareVoiceReply(key: String, postTime: String, pkg: String, title: String, index: Int, wornAndUnlocked: Boolean): String =
+            NotificationReply.prepare(activeService, key, postTime, pkg, title, index, wornAndUnlocked)
 
         @JvmStatic
-        fun stageVoiceReply(ticket: String, text: String): String = NotificationReply.stage(activeService, ticket, text)
+        fun stageVoiceReply(ticket: String, text: String, wornAndUnlocked: Boolean): String =
+            NotificationReply.stage(activeService, ticket, text, wornAndUnlocked)
 
         @JvmStatic
-        fun submitVoiceReply(ticket: String): String = NotificationReply.submit(activeService, ticket)
+        fun submitVoiceReply(ticket: String, wornAndUnlocked: Boolean): String =
+            NotificationReply.submit(activeService, ticket, wornAndUnlocked)
 
         @JvmStatic
         fun cancelVoiceReply(ticket: String) = NotificationReply.cancel(ticket)

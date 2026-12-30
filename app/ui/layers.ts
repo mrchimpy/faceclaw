@@ -63,6 +63,7 @@ export type LayerActions = {
   stopVoiceCapture: () => Promise<void> | void;
   startReplyDictation?: (notify: (event: ReplyEvent) => void) => ReplyMic | string;
   isReplyRecording?: () => boolean;
+  canReplyWhilePhoneLocked?: () => boolean;
   /**
    * Start continuous capture on behalf of `client` (one id per window); shares
    * the mic with push-to-talk, and runs while any client wants it. Calling it

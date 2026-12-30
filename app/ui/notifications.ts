@@ -357,7 +357,7 @@ export class SingleNotificationLayer implements Layer {
             draft.painted = false;
           } else if (action === "Send") {
             this.reply = null;
-            const result = submitVoiceReply(draft.ticket);
+            const result = submitVoiceReply(draft.ticket, ctx.actions.canReplyWhilePhoneLocked?.() === true);
             if (result === "Reply submitted") {
               this.closeAfterAction(ctx);
             } else {
@@ -437,7 +437,7 @@ export class SingleNotificationLayer implements Layer {
   }
 
   private beginReply(source: AndroidNotification, index: number, ctx: LayerContext): void {
-    const capture = prepareVoiceReply(source, index);
+    const capture = prepareVoiceReply(source, index, ctx.actions.canReplyWhilePhoneLocked?.() === true);
     if (typeof capture === "string") {
       this.replyStatus = capture;
       return;
@@ -464,7 +464,9 @@ export class SingleNotificationLayer implements Layer {
         draft.phase = "finishing";
       } else if (event.kind === "final" && draft.phase === "finishing") {
         draft.mic = undefined;
-        const review = event.text.trim() ? stageVoiceReply(draft.ticket, event.text) : "No speech detected";
+        const review = event.text.trim()
+          ? stageVoiceReply(draft.ticket, event.text, ctx.actions.canReplyWhilePhoneLocked?.() === true)
+          : "No speech detected";
         if (typeof review === "string") {
           this.cancelReply(review);
         } else {

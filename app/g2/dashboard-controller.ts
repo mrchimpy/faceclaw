@@ -69,7 +69,7 @@ import { rawInputEventToInputEvent, shell, type ShellInputOutcome } from "../ui/
 import { NotificationPopupDelay, notificationPopupDelayMs } from "../ui/shell/notification-popup-delay";
 import { type InputEvent } from "../ui/gestures";
 import { registerSystemTools } from "../assistant/system-tools";
-import { updateGlassesPresence } from "./glasses-presence";
+import { getGlassesPresence, updateGlassesPresence } from "./glasses-presence";
 import { timerEngine } from "../apps/timer/timer-engine";
 import { registerNavigateTools } from "../assistant/navigate-tools";
 import { registerRoamTools } from "../assistant/roam-tools";
@@ -420,6 +420,7 @@ class DashboardController {
         return this.replyDictation.start(this.voiceCaptureOptions(preview ? null : this.communicator), notify);
       },
       isReplyRecording: () => this.replyDictation.busy,
+      canReplyWhilePhoneLocked: () => this.canReplyWhilePhoneLocked(),
       startContinuousVoiceCapture: (client: string, options?: ContinuousCaptureOptions) =>
         this.startContinuousVoiceCapture(client, options),
       stopContinuousVoiceCapture: (client: string) => this.stopContinuousVoiceCapture(client),
@@ -755,6 +756,14 @@ class DashboardController {
       });
   }
 
+  // Use the current G2 session's wear reading and FaceClaw lock as-is.
+  // A new connection starts with unknown wear, even when the UI is unlocked.
+  private canReplyWhilePhoneLocked(): boolean {
+    return lockScreenEnabledSetting.get() && glassesTypeSetting.get() === "g2" &&
+      this.phase === "connected" && this.glassesWorn === true && !this.glassesLocked &&
+      !getGlassesPresence().charging;
+  }
+
   private syncLockScreenSettingIfChanged(): void {
     const enabled = lockScreenEnabledSetting.get();
     if (enabled === this.lastLockScreenEnabled) return;
@@ -828,6 +837,7 @@ class DashboardController {
   private setGlassesLocked(locked: boolean, reason: string): void {
     if (locked === this.glassesLocked) return;
     this.glassesLocked = locked;
+    if (locked && this.phoneLocked) this.replyDictation.abort();
     this.appendLog(`glasses ${locked ? "locked" : "unlocked"}: ${reason}`);
     this.wearRemote?.schedulePublish();
     void this.syncLockSurface().catch((error) => {
@@ -1668,7 +1678,7 @@ class DashboardController {
         this.handleWearState(wearing);
       });
       this.offPhoneLockState = communicator.onPhoneLockState((locked) => {
-        if (locked) this.replyDictation.abort();
+        if (locked && !this.canReplyWhilePhoneLocked()) this.replyDictation.abort();
         this.handlePhoneLockState(locked);
       });
       this.offBattery = communicator.onBatteryState((state) => {

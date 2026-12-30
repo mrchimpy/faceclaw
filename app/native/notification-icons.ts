@@ -317,10 +317,10 @@ export function readActiveNotifications(maxNotifications = 50): AndroidNotificat
   }
 }
 
-export function prepareVoiceReply(source: AndroidNotification, index: number): VoiceReplyReview | string {
+export function prepareVoiceReply(source: AndroidNotification, index: number, wornAndUnlocked: boolean): VoiceReplyReview | string {
   try {
     const result = String(com.faceclaw.app.FaceclawMediaNotificationListenerService.prepareVoiceReply(
-      source.key, String(source.postTime), source.packageName, source.title, index,
+      source.key, String(source.postTime), source.packageName, source.title, index, wornAndUnlocked,
     ));
     if (!result.startsWith("{")) return result;
     const review = JSON.parse(result);
@@ -330,9 +330,9 @@ export function prepareVoiceReply(source: AndroidNotification, index: number): V
   }
 }
 
-export function stageVoiceReply(ticket: string, text: string): VoiceReplyReview | string {
+export function stageVoiceReply(ticket: string, text: string, wornAndUnlocked: boolean): VoiceReplyReview | string {
   try {
-    const result = String(com.faceclaw.app.FaceclawMediaNotificationListenerService.stageVoiceReply(ticket, text));
+    const result = String(com.faceclaw.app.FaceclawMediaNotificationListenerService.stageVoiceReply(ticket, text, wornAndUnlocked));
     if (!result.startsWith("{")) return result;
     const review = JSON.parse(result);
     return review.ticket && review.text ? review : "Reply unavailable";
@@ -341,10 +341,10 @@ export function stageVoiceReply(ticket: string, text: string): VoiceReplyReview 
   }
 }
 
-export function submitVoiceReply(ticket: string): string {
+export function submitVoiceReply(ticket: string, wornAndUnlocked: boolean): string {
   try {
     invalidateIconCaches();
-    return String(com.faceclaw.app.FaceclawMediaNotificationListenerService.submitVoiceReply(ticket));
+    return String(com.faceclaw.app.FaceclawMediaNotificationListenerService.submitVoiceReply(ticket, wornAndUnlocked));
   } catch {
     return "Reply failed";
   }
