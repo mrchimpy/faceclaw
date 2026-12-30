@@ -444,6 +444,18 @@ function addNotificationListener(
   };
 }
 
+// Android can post a separate group summary with nothing for the glasses to
+// display. Canceling it on the phone can remove the individual messages too.
+// Check each fresh snapshot so a placeholder filled in under the same key
+// becomes visible without waiting for another notification.
+function emptyMessageCard(item: AndroidNotification, groupSummary: boolean): boolean {
+  if (!groupSummary && item.category !== "msg") return false;
+  if (item.category === "call" || item.category === "alarm") return false;
+  if (item.actions.length || item.hasPicture || item.hasLargeIcon || item.hasCustomView) return false;
+  return ![item.title, item.text, item.bigText, item.subText, item.infoText, item.summaryText,
+    ...item.lines, ...(item.customText ?? [])].some(text => text.trim().length > 0);
+}
+
 function normalizeNotification(value: any): AndroidNotification | null {
   if (!value || typeof value !== "object") return null;
   const key = String(value.key ?? "");
@@ -451,7 +463,7 @@ function normalizeNotification(value: any): AndroidNotification | null {
   const actions = Array.isArray(value.actions)
     ? value.actions.map(normalizeAction).filter((item): item is AndroidNotificationAction => Boolean(item))
     : [];
-  return {
+  const item: AndroidNotification = {
     key,
     packageName: String(value.packageName ?? ""),
     appName: String(value.appName ?? value.packageName ?? ""),
@@ -472,6 +484,7 @@ function normalizeNotification(value: any): AndroidNotification | null {
     hasCustomView: Boolean(value.hasCustomView),
     customText: Array.isArray(value.customText) ? value.customText.map((text: unknown) => String(text)).filter(Boolean) : [],
   };
+  return emptyMessageCard(item, value.groupSummary === true) ? null : item;
 }
 
 function ensureNativeNotificationListener(): void {

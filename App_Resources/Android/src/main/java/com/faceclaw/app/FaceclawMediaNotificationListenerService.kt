@@ -821,6 +821,7 @@ class FaceclawMediaNotificationListenerService : NotificationListenerService() {
             out.put("postTime", statusBarNotification.postTime)
             out.put("when", notification.`when`)
             out.put("foregroundService", (notification.flags and Notification.FLAG_FOREGROUND_SERVICE) != 0)
+            out.put("groupSummary", (notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0)
             putString(out, "category", notification.category)
             if (extras != null) {
                 putCharSequence(out, "title", firstNonEmpty(

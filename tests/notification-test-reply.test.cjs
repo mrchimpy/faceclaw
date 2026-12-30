@@ -17,7 +17,8 @@ function scenario({ eligible = true, packageName = 'org.fixture', prepare, stage
   ] };
   const native = {
     getActiveNotificationsJson: () => JSON.stringify(state.gone ? [] : [{
-      key: 'fixture', appName: 'Inbox', packageName, title: 'Chat A', postTime: state.time,
+      key: 'fixture', appName: 'Inbox', packageName, title: state.title ?? 'Chat A', postTime: state.time,
+      groupSummary: state.groupSummary,
       actions: state.actions,
     }]),
     prepareVoiceReply(...args) {
@@ -309,6 +310,19 @@ test('Dismiss, Voice reply, Mark as read, source filter and Back have the same o
       assert.deepEqual(s.events.at(-1), ['close']);
     }
     if (pos === 4) assert.deepEqual(s.events, [['close']]);
+  }
+});
+
+test('a stale tap on a card that became an empty summary never cancels the group', async () => {
+  for (const origin of origins) {
+    const s = scenario({ origin });
+    s.paint();
+    s.state.title = '';
+    s.state.groupSummary = true;
+    s.state.actions = [];
+    await s.input('click');
+    assert.deepEqual(s.events, [['close']]);
+    assert.equal(s.state.gone, false);
   }
 });
 
