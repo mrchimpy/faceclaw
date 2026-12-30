@@ -80,9 +80,12 @@ jobs:
           "$tools/zipalign" -c 4 "$apk"
           "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/badging.txt"
           grep "^package: name='com.faceclaw.app.bt091t12'" "$RUNNER_TEMP/badging.txt"
+          grep -F "versionName='0.9.1-bt.1.2'" "$RUNNER_TEMP/badging.txt"
           grep "^application-label:'FaceClaw BT1.2'" "$RUNNER_TEMP/badging.txt"
           grep "^native-code:.*arm64-v8a" "$RUNNER_TEMP/badging.txt"
           unzip -Z1 "$apk" > "$RUNNER_TEMP/files.txt"
+          unzip -p "$apk" assets/app/bundle.mjs > "$RUNNER_TEMP/bundle.mjs"
+          grep -qF 'canReplyWhilePhoneLocked' "$RUNNER_TEMP/bundle.mjs"
           for lib in libNativeScript.so libfaceclaw_lc3.so libfaceclaw_llama.so libsherpa-onnx-jni.so libonnxruntime.so; do
             grep -Fx "lib/arm64-v8a/$lib" "$RUNNER_TEMP/files.txt"
           done

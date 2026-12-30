@@ -12,7 +12,7 @@ const send = ['scroll-down', 'click'];
 function scenario({ eligible = true, packageName = 'org.fixture', prepare, stage, submit, micError, viewport = bordered(480, 168), origin = 'notifications-list' } = {}) {
   const events = [], labels = [];
   const takes = [], timers = new Map();
-  const state = { gone: false, time: 1798344000123, actions: [
+  const state = { wornAndUnlocked: false, checks: [], gone: false, time: 1798344000123, actions: [
     { index: 3, title: 'Answer', enabled: true, voiceReply: eligible },
   ] };
   const native = {
@@ -21,15 +21,21 @@ function scenario({ eligible = true, packageName = 'org.fixture', prepare, stage
       actions: state.actions,
     }]),
     prepareVoiceReply(...args) {
+      state.checks.push(args.pop());
       events.push(['prepare', ...args]);
       return prepare ?? JSON.stringify({ ticket: 'capture-' + takes.length, text: '' });
     },
-    stageVoiceReply(id, value) {
+    stageVoiceReply(id, value, wornAndUnlocked) {
+      state.checks.push(wornAndUnlocked);
       events.push(['stage', id, value]);
       return stage ?? JSON.stringify({ ticket: 'review-' + takes.length, text: value.trim().replace(/\s+/g, ' ') });
     },
     cancelVoiceReply(id) { events.push(['cancel', id]); },
-    submitVoiceReply(id) { events.push(['submit', id]); return submit ?? 'Reply submitted'; },
+    submitVoiceReply(id, wornAndUnlocked) {
+      state.checks.push(wornAndUnlocked);
+      events.push(['submit', id]);
+      return submit ?? 'Reply submitted';
+    },
     dismissNotification(key) { events.push(['dismiss', key]); state.gone = true; return true; },
     invokeNotificationAction(...args) { events.push(['ordinary', ...args]); return true; },
   };
@@ -57,6 +63,7 @@ function scenario({ eligible = true, packageName = 'org.fixture', prepare, stage
   const { SingleNotificationLayer } = load('app/ui/notifications.ts');
   const ctx = { actions: {
     requestRender() {},
+    canReplyWhilePhoneLocked: () => state.wornAndUnlocked,
     startReplyDictation(notify) {
       if (micError) return micError;
       takes.push((kind, text = '', input) => notify({ kind, text, input }));
@@ -262,6 +269,23 @@ test('review sets no timer, keeps Send selected across repaints and closes immed
 
 const mute = "Don't show on glasses again";
 const origins = ['new-notification-modal', 'notifications-list', 'notification-tray'];
+test('voice replies sample current wear and lock state independently at start, review and Send', async () => {
+  for (const origin of origins) {
+    for (const conditions of [[false, true, false], [true, false, true], [true, true, true], [false, false, false]]) {
+      const s = scenario({ origin });
+      s.state.wornAndUnlocked = conditions[0];
+      await s.input(...open);
+      s.state.wornAndUnlocked = conditions[1];
+      await s.dictate();
+      s.paint();
+      s.state.wornAndUnlocked = conditions[2];
+      await s.input(...send);
+      assert.deepEqual(s.state.checks, conditions);
+      assert.deepEqual(s.events.filter(e => e[0] === 'submit'), [['submit', 'review-1']]);
+    }
+  }
+});
+
 const menuLabels = s => s.paint().slice(3).join(' '); // The long source action wraps.
 
 test('Dismiss, Voice reply, Mark as read, source filter and Back have the same order and targets in all hosts', async () => {
