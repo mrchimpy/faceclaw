@@ -10,6 +10,19 @@ After reconnecting, a fresh on-head reading counts immediately if FaceClaw shows
 
 BT1.2 installs beside BT1.1 as `com.faceclaw.app.bt091t12`. Microphone routing, the menu order, gestures, recording limit, review and explicit Send are unchanged.
 
+### BT1.2 Android verification
+
+The [build source](https://github.com/mrchimpy/faceclaw/commit/bd59c9316fa0659cab447686cc6f62fc7ca6de9b) was compiled locally with the trial workflow's settings and a disposable signing key. The Android build workflow did not start on GitHub. The trial package contains the ARM64 APK and the two-page field test.
+
+- The APK signature, alignment, version `0.9.1-bt.1.2`, all eight ARM64 libraries and notification bridge metadata were checked. The permission list matches BT1.1 after accounting for the new application ID.
+- All 412 Android host tests and 66 focused notification, voice and lock tests passed. The signed bundle passed 19 reply tests with simulated native callbacks. The bundled eligibility check matched all 216 combinations of glasses type, connection phase, wear reading, charging state, lock state and setting.
+- Nine local Robolectric tests on simulated Android 16 exercised the production reply logic with a test notification source. They covered a single successful submission while locked, explicit app authentication, loss of trust before review or Send, lock changes mid-recording, cancellation and stale notifications. No external messages were sent. Physical G2 and KakaoTalk results are pending.
+
+| File | SHA-256 |
+| --- | --- |
+| `FaceClaw-0.9.1-BT1.2.apk` | `5e7a4dbcda05b74fa569786d678732e320c12109214d5caa968b59c9193098f2` |
+| `FaceClaw-0.9.1-BT1.2.zip` | `7e00211173d2e2272523ebdf979827d4cae938e28f634da1d3bb31b5b5a137a8` |
+
 ## BT1.1 · Dismiss first in notification menus
 
 [Install and test on the G2 and R1](tests/native/NotificationMenuBT11.md) · [Menu branch](https://github.com/mrchimpy/faceclaw/tree/feature/notification-menu-bt1-1) · [BT1 field result](https://github.com/mrchimpy/faceclaw/commit/be2dffea01c55a6fa69eb4923bf074670a9f2c3f)
