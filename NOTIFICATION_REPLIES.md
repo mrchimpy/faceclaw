@@ -1,5 +1,15 @@
 # Notification replies for FaceClaw
 
+## BT1.2 · Voice replies while the phone is locked
+
+[G2 test steps](tests/native/WornVoiceRepliesBT12.md) · [Trial branch](https://github.com/mrchimpy/faceclaw/tree/feature/worn-voice-replies-bt1-2) · [BT1.1 parent](https://github.com/mrchimpy/faceclaw/commit/2beb1efbb29a3adf67e9670f48bd7388418c5386)
+
+**December 29, 2026 · Device test pending.** With **Settings → Display → Enable lock screen** on, a connected G2 that FaceClaw reports as worn, unlocked and off the charger can start, review and send a voice reply while the phone stays locked. FaceClaw checks the current state at each step. Locking the phone while wearing the glasses can leave recording active. If removing the glasses locks them, recording stops. The existing lock screen still controls when the glasses unlock.
+
+After reconnecting, a fresh on-head reading counts immediately if FaceClaw shows the G2 as unlocked. No additional phone unlock is required. Wear detection establishes that someone is wearing the G2. It cannot identify the wearer. Turning the setting off keeps the previous phone-unlock requirement for replies. Android and messaging apps can still require authentication.
+
+BT1.2 installs beside BT1.1 as `com.faceclaw.app.bt091t12`. Microphone routing, the menu order, gestures, recording limit, review and explicit Send are unchanged.
+
 ## BT1.1 · Dismiss first in notification menus
 
 [Install and test on the G2 and R1](tests/native/NotificationMenuBT11.md) · [Menu branch](https://github.com/mrchimpy/faceclaw/tree/feature/notification-menu-bt1-1) · [BT1 field result](https://github.com/mrchimpy/faceclaw/commit/be2dffea01c55a6fa69eb4923bf074670a9f2c3f)

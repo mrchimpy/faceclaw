@@ -70,6 +70,7 @@ public final class Probe extends Instrumentation {
 
     private Class<?> listener;
     private Method prepare, stage, submit;
+    private boolean wornAndUnlocked;
     public void onCreate(Bundle args) { super.onCreate(args); start(); }
 
     private void post(String mode) {
@@ -103,7 +104,13 @@ public final class Probe extends Instrumentation {
     }
 
     private String open(JSONObject row) throws Exception {
-        return (String) prepare.invoke(null, row.getString("key"), row.getString("postTime"), PKG, row.getString("title"), 0);
+        return (String) prepare.invoke(null, row.getString("key"), row.getString("postTime"), PKG, row.getString("title"), 0, wornAndUnlocked);
+    }
+    private String stage(String ticket, String text) throws Exception {
+        return (String) stage.invoke(null, ticket, text, wornAndUnlocked);
+    }
+    private String submit(String ticket) throws Exception {
+        return (String) submit.invoke(null, ticket, wornAndUnlocked);
     }
     private String capture(JSONObject row) throws Exception {
         JSONObject start = new JSONObject(open(row));
@@ -112,11 +119,11 @@ public final class Probe extends Instrumentation {
     }
     private String ticket(JSONObject row) throws Exception {
         String id = capture(row);
-        JSONObject review = new JSONObject((String) stage.invoke(null, id, "  Here in five\nminutes, see you soon!  "));
+        JSONObject review = new JSONObject(stage(id, "  Here in five\nminutes, see you soon!  "));
         String ticket = review.getString("ticket");
         check(!id.equals(ticket) && TEXT.equals(review.getString("text")), "frozen normalized preview");
-        check("Notification changed".equals(submit.invoke(null, id)), "spent capture cannot submit");
-        check("Notification changed".equals(stage.invoke(null, ticket, "different")), "cannot overwrite review");
+        check("Notification changed".equals(submit(id)), "spent capture cannot submit");
+        check("Notification changed".equals(stage(ticket, "different")), "cannot overwrite review");
         return ticket;
     }
     private void check(boolean value, String label) {
@@ -127,9 +134,9 @@ public final class Probe extends Instrumentation {
         Bundle result = new Bundle();
         try {
             listener = getTargetContext().getClassLoader().loadClass("com.faceclaw.app.FaceclawMediaNotificationListenerService");
-            prepare = listener.getMethod("prepareVoiceReply", String.class, String.class, String.class, String.class, int.class);
-            stage = listener.getMethod("stageVoiceReply", String.class, String.class);
-            submit = listener.getMethod("submitVoiceReply", String.class);
+            prepare = listener.getMethod("prepareVoiceReply", String.class, String.class, String.class, String.class, int.class, boolean.class);
+            stage = listener.getMethod("stageVoiceReply", String.class, String.class, boolean.class);
+            submit = listener.getMethod("submitVoiceReply", String.class, boolean.class);
             Log.i(TAG, "READY");
             fixture("plain", false);
             fixture("choices", false);
@@ -144,36 +151,37 @@ public final class Probe extends Instrumentation {
             check(mark.optBoolean("markAsRead") && !mark.optBoolean("voiceReply"), "semantic Mark as read");
             Method invoke = listener.getMethod("invokeNotificationAction", String.class, int.class);
             check(Boolean.TRUE.equals(invoke.invoke(null, first.getString("key"), mark.getInt("index"))), "source read action");
-            check("Review required".equals(submit.invoke(null, capture(first))), "no send from capture");
-            check("No speech detected".equals(stage.invoke(null, capture(first), "   \n ")), "blank");
-            check("Reply too long".equals(stage.invoke(null, capture(first), "x".repeat(2001))), "oversized");
+            check("Review required".equals(submit(capture(first))), "no send from capture");
+            check("No speech detected".equals(stage(capture(first), "   \n ")), "blank");
+            check("Reply too long".equals(stage(capture(first), "x".repeat(2001))), "oversized");
             String aborted = capture(first);
             listener.getMethod("cancelVoiceReply", String.class).invoke(null, aborted);
-            check("Notification changed".equals(stage.invoke(null, aborted, TEXT)), "late final after cancel");
+            check("Notification changed".equals(stage(aborted, TEXT)), "late final after cancel");
             String canceled = ticket(first);
             listener.getMethod("cancelVoiceReply", String.class).invoke(null, canceled);
-            check("Notification changed".equals(submit.invoke(null, canceled)), "cancel");
+            check("Notification changed".equals(submit(canceled)), "cancel");
             String stale = ticket(first);
             JSONObject next = fixture("updated", true);
-            check("Notification changed".equals(submit.invoke(null, stale)), "same-key update");
+            check("Notification changed".equals(submit(stale)), "same-key update");
             check("Notification changed".equals(open(first)), "stale preview");
             String inFlight = capture(next);
             JSONObject changed = fixture("changed", true);
-            check("Notification changed".equals(stage.invoke(null, inFlight, TEXT)), "update during recording");
+            check("Notification changed".equals(stage(inFlight, TEXT)), "update during recording");
             String removed = ticket(changed);
             fixture("remove", false);
-            check("Notification changed".equals(submit.invoke(null, removed)), "removed");
+            check("Notification changed".equals(submit(removed)), "removed");
+            wornAndUnlocked = true;
             JSONObject live = fixture("live", true);
             // Simulate a slow model startup, a full 90 s take and final decoding.
             // A staged review must also survive the old capture's cleanup task.
             String longCapture = capture(live);
             SystemClock.sleep(45_000 + 90_000 + 12_000);
-            JSONObject review = new JSONObject((String) stage.invoke(null, longCapture, TEXT));
+            JSONObject review = new JSONObject(stage(longCapture, TEXT));
             check(TEXT.equals(review.getString("text")), "final after 147 s including 90 s recording");
             String valid = review.getString("ticket");
             SystemClock.sleep(65_000);
-            check("Reply submitted".equals(submit.invoke(null, valid)), "submission after 65 s review");
-            check("Notification changed".equals(submit.invoke(null, valid)), "replay");
+            check("Reply submitted".equals(submit(valid)), "submission after 65 s review");
+            check("Notification changed".equals(submit(valid)), "replay");
             check("Already attempted".equals(open(live)), "duplicate");
             SystemClock.sleep(1500);
             result.putString("probe", "OK");
